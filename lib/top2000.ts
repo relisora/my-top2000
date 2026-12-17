@@ -440,7 +440,7 @@ export function matchAndSortSongs(
   votedSongs: VotedSong[],
   chartPositions: Song[]
 ): Song[] {
-  const idMap = new Map<string, Song>()
+  const idMap = new Map<string, Song[]>()
   const exactMap = new Map<string, Song>()
   const normalizedMap = new Map<string, Song>()
   const npoSlugMap = new Map<string, Song>()
@@ -460,7 +460,10 @@ export function matchAndSortSongs(
 
   for (const song of chartPositions) {
     if (song.id && UUID_PATTERN.test(song.id)) {
-      setBestSong(idMap, song.id.toLowerCase(), song)
+      const id = song.id.toLowerCase()
+      const songs = idMap.get(id)
+      if (songs) songs.push(song)
+      else idMap.set(id, [song])
     }
 
     setBestSong(exactMap, `${song.artist}::${song.title}`, song)
@@ -513,7 +516,11 @@ export function matchAndSortSongs(
   const checked: Song[] = votedSongs.map((voted) => {
     if (voted.id && UUID_PATTERN.test(voted.id)) {
       const byId = idMap.get(voted.id.toLowerCase())
-      if (byId) return byId
+      if (byId?.length === 1) return byId[0]
+      if (byId && byId.length > 1) {
+        const [matched] = matchAndSortSongs([{ ...voted, id: undefined }], byId)
+        if (byId.indexOf(matched) !== -1) return matched
+      }
     }
 
     const exact = exactMap.get(`${voted.artist}::${voted.title}`)
@@ -547,10 +554,10 @@ export function matchAndSortSongs(
       if (canonical) return canonical
     }
 
-    if (votedArtistKey && votedStrippedTitle) {
-      const stripped = strippedTitleMap.get(`${votedArtistKey}::${votedStrippedTitle}`)
-      if (stripped) return stripped
-    }
+    const stripped = votedArtistKey && votedStrippedTitle
+      ? strippedTitleMap.get(`${votedArtistKey}::${votedStrippedTitle}`)
+      : undefined
+    if (stripped && votedCanonicalTitle === votedStrippedTitle) return stripped
 
     const titleKeysToCheck = [votedStrippedTitle]
     if (votedCanonicalTitle && votedCanonicalTitle !== votedStrippedTitle) {
@@ -605,6 +612,8 @@ export function matchAndSortSongs(
 
       if (best) return best.song
     }
+
+    if (stripped) return stripped
 
     return {
       artist: voted.artist,

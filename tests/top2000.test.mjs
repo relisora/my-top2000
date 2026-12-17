@@ -321,6 +321,48 @@ describe('transformChartPositions & matchAndSortSongs', () => {
       ]
     )
   })
+
+  it('disambiguates duplicate UUIDs using artist and title', () => {
+    const id = '7416c882-cc3a-46d0-8d37-2fcabfb8b83c'
+    const chart = transformChartPositions({
+      positions: [
+        { position: { current: 83 }, track: { id, artist: 'Coldplay', title: 'Clocks (Albumversie)' } },
+        { position: { current: 1754 }, track: { id, artist: 'Coldplay & Buena Vista Social Club', title: 'Clocks (Rhythms Del Mundo)' } },
+        { position: { current: 1 }, track: { artist: 'Coldplay & Buena Vista Social Club', title: 'Clocks (Rhythms Del Mundo)' } },
+      ],
+    })
+
+    for (const [artist, title, rank] of [
+      ['Coldplay & Buena Vista Social Club', 'Clocks (Rhythms Del Mundo)', 1754],
+      ['coldplay', 'clocks (albumversie)', 83],
+      ['Coldplay', 'Clocks (Rhythms Del Mundo)', 1754],
+    ]) {
+      const [matched] = matchAndSortSongs([{ id: id.toUpperCase(), artist, title, coverUrl: null }], chart)
+      assert.equal(matched.position.current, rank)
+    }
+  })
+
+  it('prefers an explicitly requested version over a stripped-title match', () => {
+    const chart = transformChartPositions({
+      positions: [
+        { position: { current: 83 }, track: { artist: 'Coldplay', title: 'Clocks (Albumversie)' } },
+        { position: { current: 1754 }, track: { artist: 'Coldplay & Buena Vista Social Club', title: 'Clocks (Rhythms Del Mundo)' } },
+        { position: { current: 87 }, track: { artist: 'Queen', title: 'Somebody To Love' } },
+        { position: { current: 47 }, track: { artist: 'George Michael & Queen', title: 'Somebody To Love (Live)' } },
+      ],
+    })
+
+    for (const [artist, title, rank] of [
+      ['Coldplay', 'Clocks (Rhythms Del Mundo)', 1754],
+      ['Queen', 'Somebody To Love (Live)', 47],
+      ['Coldplay', 'Clocks (Unknown Version)', 83],
+      ['Coldplay', 'Clocks', 83],
+      ['Queen', 'Somebody To Love', 87],
+    ]) {
+      const [matched] = matchAndSortSongs([{ artist, title, coverUrl: null }], chart)
+      assert.equal(matched.position.current, rank)
+    }
+  })
 })
 
 describe('/api/check chart fallback', () => {
