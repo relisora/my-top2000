@@ -22,6 +22,7 @@ async function main() {
   if (!Array.isArray(data?.positions) || data.positions.length === 0) {
     throw new Error('Unexpected response format: missing positions array')
   }
+  data.chartDate ??= `${yearArg}-12-25`
 
   const root = process.cwd()
   fs.writeFileSync(path.join(root, 'positions.json'), JSON.stringify(data, null, 4) + '\n')
@@ -39,7 +40,10 @@ async function main() {
     },
   }))
 
-  fs.writeFileSync(path.join(root, 'positions_light.json'), JSON.stringify(lightPositions))
+  fs.writeFileSync(path.join(root, 'positions_light.json'), JSON.stringify({
+    chartDate: data.chartDate,
+    songs: lightPositions,
+  }))
   console.log(`Updated positions.json and positions_light.json with ${lightPositions.length} songs for ${yearArg}.`)
 }
 

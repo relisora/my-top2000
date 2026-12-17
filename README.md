@@ -15,7 +15,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser and paste yo
 
 ## Top 2000 Data
 
-The `/api/check` endpoint fetches the official NPO Radio 2 chart dynamically from `https://www.nporadio2.nl/api/charts/npo-radio-2-top-2000-van-2026-12-25` (cached in memory for 1 hour; override the default year with `TOP2000_YEAR`).
+The `/api/check` endpoint fetches the official NPO Radio 2 chart dynamically from `https://www.nporadio2.nl/api/charts/npo-radio-2-top-2000-van-2026-12-25` (cached in memory for 1 hour; override the default year with `TOP2000_YEAR`). It returns the selected `year` and matched `songs`. If refreshing fails, it uses an expired same-year cache or a bundled snapshot with matching edition metadata.
 
 To also refresh the local `positions.json` and `positions_light.json` snapshot files for offline fallback:
 

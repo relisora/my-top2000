@@ -15,5 +15,8 @@ const lightPositions = positions.positions.map((song) => ({
   },
 }))
 
-fs.writeFileSync('./positions_light.json', JSON.stringify(lightPositions))
+fs.writeFileSync('./positions_light.json', JSON.stringify({
+  chartDate: positions.chartDate,
+  songs: lightPositions,
+}))
 console.log(`Wrote ${lightPositions.length} positions to positions_light.json`)

@@ -1,5 +1,12 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import * as top2000 from '../lib/top2000.ts'
 import {
   getChartApiUrl,
   resolveShareTarget,
@@ -19,7 +26,6 @@ describe('getChartApiUrl', () => {
       'https://www.nporadio2.nl/api/charts/npo-radio-2-top-2000-van-2024-12-25'
     )
   })
-
   it('uses the legacy slug for 2023 and older editions', () => {
     assert.equal(
       getChartApiUrl(2023),
@@ -170,5 +176,129 @@ describe('transformChartPositions & matchAndSortSongs', () => {
         { artist: 'Unranked Artist', title: 'Deep Cut', current: 0 },
       ]
     )
+  })
+})
+
+describe('/api/check chart fallback', () => {
+  const song = {
+    artist: 'Queen',
+    title: 'Bohemian Rhapsody',
+    coverUrl: null,
+    position: { current: 1, previous: 2 },
+  }
+
+  function createApi(snapshot, defaultYear = 2026) {
+    let now = 0
+    let chartResponse = null
+    let chartRequests = 0
+    const source = readFileSync(new URL('../pages/api/check.ts', import.meta.url), 'utf8')
+    const compiled = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+    }).outputText
+    const exports = {}
+    class Clock extends Date {
+      static now() { return now }
+    }
+    const fetch = async (url) => {
+      if (url.includes('/api/charts/')) {
+        chartRequests++
+        if (chartResponse instanceof Error) throw chartResponse
+        return chartResponse ?? { ok: false }
+      }
+      if (url.includes('backend.stem.nporadio.nl')) {
+        return { ok: true, json: async () => ({ shortlist: [{ _source: song }] }) }
+      }
+      return {
+        ok: true,
+        text: async () => `<script id="__NEXT_DATA__">${JSON.stringify({ tracks: [song] })}</script>`,
+      }
+    }
+    runInNewContext(compiled, {
+      exports, fetch, Date: Clock,
+      require: (name) => {
+        if (name === '../../positions_light.json') return snapshot
+        if (name === '../../lib/top2000') return { ...top2000, DEFAULT_TOP2000_YEAR: defaultYear }
+        throw new Error(`Unexpected import: ${name}`)
+      },
+    })
+    return {
+      setChartResponse: (response) => { chartResponse = response },
+      setNow: (value) => { now = value },
+      getChartRequests: () => chartRequests,
+      async check(shareUrl) {
+        const res = {
+          status(code) { this.code = code; return this },
+          json(body) { return { status: this.code, body: JSON.parse(JSON.stringify(body)) } },
+        }
+        return exports.default({ query: { share_url: shareUrl } }, res)
+      },
+    }
+  }
+
+  it('uses matching snapshot metadata without broadcast times and rejects other years', async () => {
+    const api = createApi({ chartDate: '2022-12-25 00:00:00', songs: [song] })
+    const result = await api.check('https://stem.nporadio2.nl/top2000-2022/share/abc')
+    assert.equal(result.status, 200)
+    assert.equal(result.body.year, 2022)
+    assert.equal(result.body.songs[0].position.current, 1)
+    assert.equal((await api.check('https://stem.nporadio2.nl/top2000-2023/share/abc')).status, 502)
+    const missingDate = createApi({ songs: [song] })
+    assert.equal((await missingDate.check('abc')).status, 502)
+  })
+
+  it('prefers expired same-year cache over a snapshot on failed refresh and retries later', async () => {
+    const api = createApi({ chartDate: '2026-12-25', songs: [{ ...song, position: { current: 99, previous: 0 } }] })
+    api.setChartResponse({
+      ok: true,
+      json: async () => ({
+        positions: [{ track: song, position: song.position }],
+      }),
+    })
+    assert.equal((await api.check('abc')).body.songs[0].position.current, 1)
+    api.setNow(60 * 60 * 1000)
+    api.setChartResponse(new Error('offline'))
+    assert.equal((await api.check('abc')).body.songs[0].position.current, 1)
+    assert.equal((await api.check('abc')).body.songs[0].position.current, 1)
+    assert.equal(api.getChartRequests(), 3)
+    assert.equal((await api.check('https://stem.nporadio2.nl/top2000-2022/share/abc')).status, 502)
+  })
+
+  it('returns the configured default year for bare IDs', async () => {
+    const api = createApi({ chartDate: '2024-12-25', songs: [song] }, 2024)
+    const result = await api.check('abc')
+    assert.equal(result.status, 200)
+    assert.equal(result.body.year, 2024)
+  })
+})
+
+describe('snapshot generation', () => {
+  it('preserves edition metadata without requiring broadcast timestamps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'top2000-'))
+    try {
+      const chart = {
+        chartDate: '2022-12-25 00:00:00',
+        positions: [{ track: { artist: 'Queen', title: 'Bohemian Rhapsody' }, position: { current: 1, previous: 2 } }],
+      }
+      writeFileSync(join(dir, 'positions.json'), JSON.stringify(chart))
+      const clean = spawnSync(process.execPath, [new URL('../clean_positions.js', import.meta.url).pathname], { cwd: dir, encoding: 'utf8' })
+      assert.equal(clean.status, 0, clean.stderr)
+      let light = JSON.parse(readFileSync(join(dir, 'positions_light.json'), 'utf8'))
+      assert.equal(light.chartDate, chart.chartDate)
+      assert.equal(light.songs[0].broadcastTime, undefined)
+
+      delete chart.chartDate
+      const mockFetch = `globalThis.fetch = async () => ({ok:true,json:async()=>(${JSON.stringify(chart)})})`
+      const update = spawnSync(process.execPath, [
+        '--import', `data:text/javascript,${encodeURIComponent(mockFetch)}`,
+        new URL('../scripts/update-positions.mjs', import.meta.url).pathname, '2024',
+      ], { cwd: dir, encoding: 'utf8' })
+      assert.equal(update.status, 0, update.stderr)
+      light = JSON.parse(readFileSync(join(dir, 'positions_light.json'), 'utf8'))
+      assert.equal(light.chartDate, '2024-12-25')
+      assert.equal(light.songs[0].broadcastTime, undefined)
+      assert.equal(JSON.parse(readFileSync(join(dir, 'positions.json'), 'utf8')).chartDate, light.chartDate)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

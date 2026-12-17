@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import type { Error as ApiError, Song } from 'npo'
+import type { CheckResult, Error as ApiError, Song } from 'npo'
 import positionsLight from '../../positions_light.json'
 import {
   DEFAULT_TOP2000_YEAR,
@@ -14,12 +14,6 @@ import {
 
 const CHART_CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
 const chartCache = new Map<number, { fetchedAt: number; songs: Song[] }>()
-
-function getBundledChartYear(songs: Song[]): number | null {
-  const firstTimed = songs.find((s) => typeof s.broadcastTime === 'number')
-  if (!firstTimed?.broadcastTime) return null
-  return new Date(firstTimed.broadcastTime).getUTCFullYear()
-}
 
 async function getChartPositions(year: number): Promise<Song[]> {
   const cached = chartCache.get(year)
@@ -44,12 +38,17 @@ async function getChartPositions(year: number): Promise<Song[]> {
       }
     }
   } catch {
-    // Fall through to bundled snapshot check
+    // Fall through to cached or bundled data
   }
 
-  const bundled = positionsLight as Song[]
-  if (getBundledChartYear(bundled) === year && bundled.length > 0) {
-    return bundled
+  if (cached) return cached.songs
+
+  if (
+    typeof positionsLight.chartDate === 'string' &&
+    positionsLight.chartDate.startsWith(`${year}-`) &&
+    positionsLight.songs.length > 0
+  ) {
+    return positionsLight.songs as Song[]
   }
 
   throw new Error(`Could not load Top 2000 chart data for ${year}`)
@@ -103,7 +102,7 @@ async function fetchVotedSongs(shareUrl: string): Promise<{ songs: VotedSong[]; 
 
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<Song[] | ApiError>
+  res: NextApiResponse<CheckResult | ApiError>
 ) {
   const rawShareUrl =
     typeof req.query.share_url === 'string' ? req.query.share_url.trim() : ''
@@ -141,5 +140,5 @@ export default async function handler(
   }
 
   const ordered = matchAndSortSongs(votedResult.songs, chartPositions)
-  return res.status(200).json(ordered)
+  return res.status(200).json({ year: votedResult.year, songs: ordered })
 }

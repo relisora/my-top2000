@@ -4,7 +4,7 @@ import Image from 'next/image'
 import { FormEvent, SetStateAction, useState } from 'react'
 import FeatherIcon from 'feather-icons-react';
 
-import { Error as ApiError, Song } from 'npo'
+import { CheckResult, Error as ApiError, Song } from 'npo'
 
 const CURRENT_YEAR = 2026
 
@@ -12,6 +12,7 @@ export default function Home() {
   const [isLoading, setLoading] = useState(false)
   const [shareUrl, setShareUrl] = useState('')
   const [songList, setSongList] = useState<Song[]>([])
+  const [chartYear, setChartYear] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
 
@@ -32,19 +33,22 @@ export default function Home() {
     setError(null)
     try {
       const response = await fetch(`/api/check?share_url=${encodeURIComponent(shareUrl.trim())}`)
-      const payload: Song[] | ApiError = await response.json()
-      if (!response.ok || !Array.isArray(payload)) {
-        const message = !Array.isArray(payload) && payload?.error
+      const payload: CheckResult | ApiError = await response.json()
+      if (!response.ok || !('songs' in payload) || !Array.isArray(payload.songs) || typeof payload.year !== 'number') {
+        const message = 'error' in payload && payload.error
           ? payload.error
           : 'Could not check your song list. Please verify your sharing link and try again.'
         setError(message)
         setSongList([])
+        setChartYear(null)
       } else {
-        setSongList(payload)
+        setSongList(payload.songs)
+        setChartYear(payload.year)
       }
     } catch {
       setError('Network error while checking your song list. Please try again.')
       setSongList([])
+      setChartYear(null)
     } finally {
       setLoading(false)
     }
@@ -52,6 +56,7 @@ export default function Home() {
 
   const reset = () => {
     setSongList([])
+    setChartYear(null)
     setError(null)
   }
 
@@ -69,7 +74,7 @@ export default function Home() {
       <main>
         <Flex minHeight="100vh" flexDirection="column">
           <Flex alignItems="center" flexDirection="column" flex={1} wrap="wrap">
-            <Heading my={10} as="h1">My TOP2000 ({CURRENT_YEAR})</Heading>
+            <Heading my={10} as="h1">My TOP2000 ({songList.length > 0 && !isLoading ? chartYear : CURRENT_YEAR})</Heading>
             {(songList.length === 0 || isLoading) &&
               <Flex as="form" onSubmit={checkSongs} alignItems="center" flexDirection="column" width="100%">
                 <Box mb={8} maxWidth="95%" textAlign="center">
