@@ -3,20 +3,25 @@ import type { Song } from 'npo'
 export const DEFAULT_TOP2000_YEAR = Number(process.env.TOP2000_YEAR) || 2026
 
 export interface VotedSong {
+  id?: string
   artist: string
   title: string
+  detailUrl?: string
   coverUrl?: string | null
 }
 
 export interface NpoChartPosition {
+  id?: string
   broadcastUnixTime?: number
   position: {
     current: number
     previous: number
   }
   track: {
+    id?: string
     artist: string
     title: string
+    detailUrl?: string
     historyUrl?: string
     coverUrl?: string | null
     previewUrl?: string
@@ -42,18 +47,24 @@ export function transformChartPositions(rawChart: NpoChartResponse): Song[] {
     return []
   }
 
-  return rawChart.positions.map((song) => ({
-    artist: song.track.artist,
-    title: song.track.title,
-    historyUrl: song.track.historyUrl,
-    coverUrl: song.track.coverUrl ?? null,
-    previewUrl: song.track.previewUrl,
-    broadcastTime: song.broadcastUnixTime,
-    position: {
-      current: song.position.current,
-      previous: song.position.previous,
-    },
-  }))
+  return rawChart.positions.map((song) => {
+    const transformed: Song = {
+      artist: song.track.artist,
+      title: song.track.title,
+      historyUrl: song.track.historyUrl,
+      coverUrl: song.track.coverUrl ?? null,
+      previewUrl: song.track.previewUrl,
+      broadcastTime: song.broadcastUnixTime,
+      position: {
+        current: song.position.current,
+        previous: song.position.previous,
+      },
+    }
+    const trackId = song.track.id ?? song.id
+    if (trackId) transformed.id = trackId
+    if (song.track.detailUrl) transformed.detailUrl = song.track.detailUrl
+    return transformed
+  })
 }
 
 const BARE_ID_PATTERN = /^[a-zA-Z0-9-]+$/
@@ -117,13 +128,130 @@ export function resolveShareTarget(
   return null
 }
 
-function normalizeText(value: string): string {
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function slugifyNpo(value: string): string {
   return value
+    .replace(/[øØ]/g, 'o')
+    .replace(/ß/g, 'ss')
+    .replace(/[æÆ]/g, 'ae')
+    .replace(/[œŒ]/g, 'oe')
+    .replace(/[łŁ]/g, 'l')
+    .replace(/[đĐ]/g, 'd')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/@/g, '-at-')
+    .replace(/['’‘`´.,/!]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function extractDetailSlug(detailUrl?: string): string | null {
+  if (!detailUrl) return null
+  const clean = detailUrl.split('?')[0].replace(/\/+$/, '')
+  const slug = clean.split('/').pop()
+  return slug ? slug.toLowerCase() : null
+}
+
+function extractHistorySlugs(historyUrl?: string): { artist: string; title: string } | null {
+  if (!historyUrl) return null
+  const clean = historyUrl.split('?')[0].replace(/\/+$/, '')
+  const parts = clean.split('/').filter(Boolean)
+  if (parts.length < 2) return null
+  return {
+    artist: parts[parts.length - 2].toLowerCase(),
+    title: parts[parts.length - 1].toLowerCase(),
+  }
+}
+
+function normalizeText(value: string): string {
+  return value
+    .replace(/[øØ]/g, 'o')
+    .replace(/ß/g, 'ss')
+    .replace(/[æÆ]/g, 'ae')
+    .replace(/[œŒ]/g, 'oe')
+    .replace(/[łŁ]/g, 'l')
+    .replace(/[đĐ]/g, 'd')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[‘’‚‛`´]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[–—−]/g, '-')
+    .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function normalizeCanonical(value: string): string {
+  const normalized = normalizeText(value)
+  const stripped = normalized
+    .replace(/['"]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return stripped || normalized
+}
+
+function stripTitleQualifiers(title: string): string {
+  let result = normalizeText(title)
+
+  while (true) {
+    const next = result.replace(/\s*(?:\([^)]*\)|\[[^\]]*\])\s*$/, '').trim()
+    if (!next || next === result) break
+    result = next
+  }
+
+  result = result
+    .replace(
+      /\s+-\s+(?:album\s*versie|album\s*version|single\s*versie|single\s*version|radio\s*edit|live(?:\b.*)?|unplugged|acoustic|remaster(?:ed)?(?:\b.*)?|original(?:\b.*)?|remix(?:\b.*)?)$/,
+      ''
+    )
+    .trim()
+
+  result = result.replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.+$/, '').trim()
+
+  return normalizeCanonical(result)
+}
+
+const ARTIST_SEPARATOR_PATTERN =
+  /\s+(?:&|ft\.?|feat\.?|featuring|with|met|vs\.?|x|\+|and|en)\s+|\s*,\s*/i
+
+function splitArtistParts(artist: string): string[] {
+  const parts = normalizeText(artist)
+    .split(ARTIST_SEPARATOR_PATTERN)
+    .map((part) => normalizeCanonical(part).replace(/^the\s+/, '').trim())
+    .filter(Boolean)
+
+  const unique: string[] = []
+  for (const part of parts) {
+    if (unique.indexOf(part) === -1) {
+      unique.push(part)
+    }
+  }
+  return unique
+}
+
+function artistSetKey(parts: string[]): string {
+  return parts.slice().sort().join('|')
+}
+
+function isArtistSubset(subset: string[], superset: string[]): boolean {
+  if (subset.length === 0 || subset.length > superset.length) return false
+  return subset.every((part) => superset.indexOf(part) !== -1)
+}
+
+function isBetterRank(candidate: Song, current: Song): boolean {
+  if (candidate.position.current <= 0) return false
+  if (current.position.current <= 0) return true
+  return candidate.position.current < current.position.current
+}
+
+function setBestSong(map: Map<string, Song>, key: string, song: Song): void {
+  const existing = map.get(key)
+  if (!existing || isBetterRank(song, existing)) {
+    map.set(key, song)
+  }
 }
 
 function extractCoverUrl(record: Record<string, unknown>): string | null {
@@ -156,7 +284,14 @@ function collectTracksFromUnknown(value: unknown, out: VotedSong[], seen: Set<st
       const key = `${normalizeText(artist)}::${normalizeText(title)}`
       if (!seen.has(key)) {
         seen.add(key)
-        out.push({ artist, title, coverUrl: extractCoverUrl(record) })
+        const song: VotedSong = { artist, title, coverUrl: extractCoverUrl(record) }
+        if (typeof record.id === 'string' && UUID_PATTERN.test(record.id.trim())) {
+          song.id = record.id.trim().toLowerCase()
+        }
+        if (typeof record.detailUrl === 'string' && record.detailUrl.trim()) {
+          song.detailUrl = record.detailUrl.trim()
+        }
+        out.push(song)
       }
     }
   }
@@ -295,22 +430,92 @@ export function extractVotedSongsFromHtml(html: string): VotedSong[] {
   return songs
 }
 
+interface IndexedChartSong {
+  song: Song
+  canonicalTitle: string
+  artistParts: string[]
+}
+
 export function matchAndSortSongs(
   votedSongs: VotedSong[],
   chartPositions: Song[]
 ): Song[] {
+  const idMap = new Map<string, Song>()
   const exactMap = new Map<string, Song>()
   const normalizedMap = new Map<string, Song>()
+  const npoSlugMap = new Map<string, Song>()
+  const canonicalMap = new Map<string, Song>()
+  const strippedTitleMap = new Map<string, Song>()
+  const byTitleKey = new Map<string, IndexedChartSong[]>()
+
+  const addToTitleIndex = (titleKey: string, entry: IndexedChartSong) => {
+    if (!titleKey) return
+    const list = byTitleKey.get(titleKey)
+    if (list) {
+      if (list.indexOf(entry) === -1) list.push(entry)
+    } else {
+      byTitleKey.set(titleKey, [entry])
+    }
+  }
 
   for (const song of chartPositions) {
-    exactMap.set(`${song.artist}::${song.title}`, song)
-    const normKey = `${normalizeText(song.artist)}::${normalizeText(song.title)}`
-    if (!normalizedMap.has(normKey)) {
-      normalizedMap.set(normKey, song)
+    if (song.id && UUID_PATTERN.test(song.id)) {
+      setBestSong(idMap, song.id.toLowerCase(), song)
+    }
+
+    setBestSong(exactMap, `${song.artist}::${song.title}`, song)
+    setBestSong(
+      normalizedMap,
+      `${normalizeText(song.artist)}::${normalizeText(song.title)}`,
+      song
+    )
+
+    const artistSlug = slugifyNpo(song.artist)
+    const titleSlug = slugifyNpo(song.title)
+    if (artistSlug && titleSlug) {
+      setBestSong(npoSlugMap, `${artistSlug}::${titleSlug}`, song)
+    }
+
+    const historySlugs = extractHistorySlugs(song.historyUrl)
+    if (historySlugs) {
+      setBestSong(npoSlugMap, `${historySlugs.artist}::${historySlugs.title}`, song)
+    }
+
+    const detailSlug = extractDetailSlug(song.detailUrl)
+    if (artistSlug && detailSlug) {
+      setBestSong(npoSlugMap, `${artistSlug}::${detailSlug}`, song)
+    }
+
+    const parts = splitArtistParts(song.artist)
+    const artistKey = artistSetKey(parts)
+    const canonicalTitle = normalizeCanonical(song.title)
+    const strippedTitle = stripTitleQualifiers(song.title)
+    const detailCanonicalTitle = detailSlug ? normalizeCanonical(detailSlug.replace(/-/g, ' ')) : ''
+
+    if (artistKey && canonicalTitle) {
+      setBestSong(canonicalMap, `${artistKey}::${canonicalTitle}`, song)
+    }
+    if (artistKey && detailCanonicalTitle) {
+      setBestSong(canonicalMap, `${artistKey}::${detailCanonicalTitle}`, song)
+    }
+    if (artistKey && strippedTitle) {
+      setBestSong(strippedTitleMap, `${artistKey}::${strippedTitle}`, song)
+    }
+    if (parts.length > 0) {
+      const entry: IndexedChartSong = { song, canonicalTitle, artistParts: parts }
+      addToTitleIndex(strippedTitle, entry)
+      if (detailCanonicalTitle && detailCanonicalTitle !== strippedTitle) {
+        addToTitleIndex(detailCanonicalTitle, entry)
+      }
     }
   }
 
   const checked: Song[] = votedSongs.map((voted) => {
+    if (voted.id && UUID_PATTERN.test(voted.id)) {
+      const byId = idMap.get(voted.id.toLowerCase())
+      if (byId) return byId
+    }
+
     const exact = exactMap.get(`${voted.artist}::${voted.title}`)
     if (exact) return exact
 
@@ -318,6 +523,88 @@ export function matchAndSortSongs(
       `${normalizeText(voted.artist)}::${normalizeText(voted.title)}`
     )
     if (normalized) return normalized
+
+    const votedArtistSlug = slugifyNpo(voted.artist)
+    const votedTitleSlug = slugifyNpo(voted.title)
+    if (votedArtistSlug && votedTitleSlug) {
+      const bySlug = npoSlugMap.get(`${votedArtistSlug}::${votedTitleSlug}`)
+      if (bySlug) return bySlug
+    }
+
+    const votedDetailSlug = extractDetailSlug(voted.detailUrl)
+    if (votedArtistSlug && votedDetailSlug) {
+      const byDetailSlug = npoSlugMap.get(`${votedArtistSlug}::${votedDetailSlug}`)
+      if (byDetailSlug) return byDetailSlug
+    }
+
+    const votedParts = splitArtistParts(voted.artist)
+    const votedArtistKey = artistSetKey(votedParts)
+    const votedCanonicalTitle = normalizeCanonical(voted.title)
+    const votedStrippedTitle = stripTitleQualifiers(voted.title)
+
+    if (votedArtistKey && votedCanonicalTitle) {
+      const canonical = canonicalMap.get(`${votedArtistKey}::${votedCanonicalTitle}`)
+      if (canonical) return canonical
+    }
+
+    if (votedArtistKey && votedStrippedTitle) {
+      const stripped = strippedTitleMap.get(`${votedArtistKey}::${votedStrippedTitle}`)
+      if (stripped) return stripped
+    }
+
+    const titleKeysToCheck = [votedStrippedTitle]
+    if (votedCanonicalTitle && votedCanonicalTitle !== votedStrippedTitle) {
+      titleKeysToCheck.push(votedCanonicalTitle)
+    }
+
+    if (votedParts.length > 0) {
+      let best: IndexedChartSong | null = null
+      for (const titleKey of titleKeysToCheck) {
+        const candidates = titleKey ? byTitleKey.get(titleKey) : undefined
+        if (!candidates) continue
+
+        for (const candidate of candidates) {
+          if (
+            !isArtistSubset(votedParts, candidate.artistParts) &&
+            !isArtistSubset(candidate.artistParts, votedParts)
+          ) {
+            continue
+          }
+
+          if (!best) {
+            best = candidate
+            continue
+          }
+
+          const candExactTitle = candidate.canonicalTitle === votedCanonicalTitle
+          const bestExactTitle = best.canonicalTitle === votedCanonicalTitle
+          if (candExactTitle !== bestExactTitle) {
+            if (candExactTitle) best = candidate
+            continue
+          }
+
+          const candPrimary = candidate.artistParts[0] === votedParts[0]
+          const bestPrimary = best.artistParts[0] === votedParts[0]
+          if (candPrimary !== bestPrimary) {
+            if (candPrimary) best = candidate
+            continue
+          }
+
+          const candArtistDiff = Math.abs(candidate.artistParts.length - votedParts.length)
+          const bestArtistDiff = Math.abs(best.artistParts.length - votedParts.length)
+          if (candArtistDiff !== bestArtistDiff) {
+            if (candArtistDiff < bestArtistDiff) best = candidate
+            continue
+          }
+
+          if (isBetterRank(candidate.song, best.song)) {
+            best = candidate
+          }
+        }
+      }
+
+      if (best) return best.song
+    }
 
     return {
       artist: voted.artist,

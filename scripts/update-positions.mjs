@@ -28,8 +28,10 @@ async function main() {
   fs.writeFileSync(path.join(root, 'positions.json'), JSON.stringify(data, null, 4) + '\n')
 
   const lightPositions = data.positions.map((song) => ({
+    ...(song.track.id ?? song.id ? { id: song.track.id ?? song.id } : {}),
     artist: song.track.artist,
     title: song.track.title,
+    ...(song.track.detailUrl ? { detailUrl: song.track.detailUrl } : {}),
     historyUrl: song.track.historyUrl,
     coverUrl: song.track.coverUrl ?? null,
     previewUrl: song.track.previewUrl,
