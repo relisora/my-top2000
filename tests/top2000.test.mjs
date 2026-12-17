@@ -191,6 +191,7 @@ describe('/api/check chart fallback', () => {
     let now = 0
     let chartResponse = null
     let chartRequests = 0
+    let timeout
     const source = readFileSync(new URL('../pages/api/check.ts', import.meta.url), 'utf8')
     const compiled = ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
@@ -199,10 +200,11 @@ describe('/api/check chart fallback', () => {
     class Clock extends Date {
       static now() { return now }
     }
-    const fetch = async (url) => {
+    const fetch = async (url, options) => {
       if (url.includes('/api/charts/')) {
         chartRequests++
         if (chartResponse instanceof Error) throw chartResponse
+        if (typeof chartResponse === 'function') return chartResponse(options)
         return chartResponse ?? { ok: false }
       }
       if (url.includes('backend.stem.nporadio.nl')) {
@@ -214,7 +216,13 @@ describe('/api/check chart fallback', () => {
       }
     }
     runInNewContext(compiled, {
-      exports, fetch, Date: Clock,
+      exports, fetch, Date: Clock, AbortController,
+      setTimeout: (callback, delay) => {
+        assert.equal(delay, 5000)
+        timeout = callback
+        return callback
+      },
+      clearTimeout: () => { timeout = null },
       require: (name) => {
         if (name === '../../positions_light.json') return snapshot
         if (name === '../../lib/top2000') return { ...top2000, DEFAULT_TOP2000_YEAR: defaultYear }
@@ -225,6 +233,8 @@ describe('/api/check chart fallback', () => {
       setChartResponse: (response) => { chartResponse = response },
       setNow: (value) => { now = value },
       getChartRequests: () => chartRequests,
+      expireTimeout: () => { assert.ok(timeout); timeout() },
+      hasTimeout: () => timeout !== null && timeout !== undefined,
       async check(shareUrl) {
         const res = {
           status(code) { this.code = code; return this },
@@ -268,6 +278,36 @@ describe('/api/check chart fallback', () => {
     const result = await api.check('abc')
     assert.equal(result.status, 200)
     assert.equal(result.body.year, 2024)
+  })
+
+  it('aborts stalled chart requests and uses matching fallback data', async () => {
+    for (const stallBody of [false, true]) {
+      const api = createApi({
+        chartDate: '2026-12-25',
+        songs: [{ ...song, position: { current: 99, previous: 0 } }],
+      })
+      if (stallBody) {
+        api.setChartResponse({ ok: true, json: async () => ({ positions: [{ track: song, position: song.position }] }) })
+        assert.equal((await api.check('abc')).status, 200)
+        assert.equal(api.hasTimeout(), false)
+        api.setNow(60 * 60 * 1000)
+      }
+
+      let started
+      const chartStarted = new Promise((resolve) => { started = resolve })
+      api.setChartResponse(({ signal }) => {
+        const stalled = () => new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          started()
+        })
+        return stallBody ? { ok: true, json: stalled } : stalled()
+      })
+      const result = api.check('abc')
+      await chartStarted
+      api.expireTimeout()
+      assert.equal((await result).body.songs[0].position.current, stallBody ? 1 : 99)
+      assert.equal(api.hasTimeout(), false)
+    }
   })
 })
 

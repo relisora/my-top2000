@@ -13,6 +13,7 @@ import {
 } from '../../lib/top2000'
 
 const CHART_CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
+const CHART_FETCH_TIMEOUT_MS = 5000
 const chartCache = new Map<number, { fetchedAt: number; songs: Song[] }>()
 
 async function getChartPositions(year: number): Promise<Song[]> {
@@ -21,8 +22,11 @@ async function getChartPositions(year: number): Promise<Song[]> {
     return cached.songs
   }
 
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), CHART_FETCH_TIMEOUT_MS)
   try {
     const response = await fetch(getChartApiUrl(year), {
+      signal: controller.signal,
       headers: {
         Accept: 'application/json',
         'User-Agent': 'my-top2000/2026',
@@ -39,6 +43,8 @@ async function getChartPositions(year: number): Promise<Song[]> {
     }
   } catch {
     // Fall through to cached or bundled data
+  } finally {
+    clearTimeout(timeout)
   }
 
   if (cached) return cached.songs
