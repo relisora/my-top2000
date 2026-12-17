@@ -91,6 +91,28 @@ describe('extractVotedSongsFromHtml', () => {
     ])
   })
 
+  it('extracts tracks with nested metadata objects, braces in titles, and "])" sequences in RSC chunks', () => {
+    const rscChunk = JSON.stringify([
+      1,
+      '12:{"tracks":[{"artist":"Queen","title":"Bohemian {Rhapsody} (Live])","artwork":{"url":"https://images.npo.nl/queen.jpg","width":500},"meta":{"year":1975}},{"artist":"Pink Floyd","title":"Wish You \\"Were\\" Here","position":{"current":9,"previous":10}}]}\n',
+    ])
+    const html = `<html><body><script>self.__next_f.push(${rscChunk})</script></body></html>`
+
+    const songs = extractVotedSongsFromHtml(html)
+    assert.deepEqual(songs, [
+      {
+        artist: 'Queen',
+        title: 'Bohemian {Rhapsody} (Live])',
+        coverUrl: 'https://images.npo.nl/queen.jpg',
+      },
+      {
+        artist: 'Pink Floyd',
+        title: 'Wish You "Were" Here',
+        coverUrl: null,
+      },
+    ])
+  })
+
   it('extracts tracks from __NEXT_DATA__ when present', () => {
     const html = `<html><head><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
       props: {

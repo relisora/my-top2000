@@ -126,6 +126,18 @@ function normalizeText(value: string): string {
     .trim()
 }
 
+function extractCoverUrl(record: Record<string, unknown>): string | null {
+  for (const key of ['coverUrl', 'image', 'imageUrl', 'artwork']) {
+    const val = record[key]
+    if (typeof val === 'string' && val.trim()) return val
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const nestedUrl = (val as Record<string, unknown>).url
+      if (typeof nestedUrl === 'string' && nestedUrl.trim()) return nestedUrl
+    }
+  }
+  return null
+}
+
 function collectTracksFromUnknown(value: unknown, out: VotedSong[], seen: Set<string>): void {
   if (!value || typeof value !== 'object') return
 
@@ -144,15 +156,7 @@ function collectTracksFromUnknown(value: unknown, out: VotedSong[], seen: Set<st
       const key = `${normalizeText(artist)}::${normalizeText(title)}`
       if (!seen.has(key)) {
         seen.add(key)
-        const coverUrl =
-          typeof record.coverUrl === 'string'
-            ? record.coverUrl
-            : typeof record.image === 'string'
-            ? record.image
-            : typeof record.imageUrl === 'string'
-            ? record.imageUrl
-            : null
-        out.push({ artist, title, coverUrl })
+        out.push({ artist, title, coverUrl: extractCoverUrl(record) })
       }
     }
   }
@@ -164,17 +168,67 @@ function collectTracksFromUnknown(value: unknown, out: VotedSong[], seen: Set<st
   }
 }
 
-function extractTrackObjectsFromText(text: string, out: VotedSong[], seen: Set<string>): void {
-  const objectPattern = /\{[^{}]*"(?:artist|title)"[^{}]*"(?:artist|title)"[^{}]*\}/g
-  const matches = text.match(objectPattern)
-  if (!matches) return
+function findBalancedJsonEnd(text: string, start: number): number {
+  const open = text[start]
+  if (open !== '{' && open !== '[') return -1
 
-  for (const rawObject of matches) {
+  let depth = 0
+  let inString = false
+  let escaped = false
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{' || ch === '[') {
+      depth++
+    } else if (ch === '}' || ch === ']') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+
+  return -1
+}
+
+function extractTrackObjectsFromText(text: string, out: VotedSong[], seen: Set<string>): void {
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch !== '{' && ch !== '[') {
+      i++
+      continue
+    }
+
+    const end = findBalancedJsonEnd(text, i)
+    if (end === -1) {
+      i++
+      continue
+    }
+
+    const candidate = text.slice(i, end + 1)
+    if (!candidate.includes('"artist"') || !candidate.includes('"title"')) {
+      i = end + 1
+      continue
+    }
+
     try {
-      const parsed = JSON.parse(rawObject) as Record<string, unknown>
+      const parsed = JSON.parse(candidate) as unknown
       collectTracksFromUnknown(parsed, out, seen)
+      i = end + 1
     } catch {
-      // Ignore partial or non-JSON fragments
+      i++
     }
   }
 }
@@ -196,13 +250,30 @@ export function extractVotedSongsFromHtml(html: string): VotedSong[] {
   }
 
   // 2. Parse Next.js App Router self.__next_f.push([...]) payloads
-  const pushPattern = /self\.__next_f\.push\((\[[\s\S]*?\])\)/g
-  let match: RegExpExecArray | null
+  const pushMarker = 'self.__next_f.push('
+  let searchFrom = 0
   let combinedPayload = ''
 
-  while ((match = pushPattern.exec(html)) !== null) {
+  while (true) {
+    const markerIndex = html.indexOf(pushMarker, searchFrom)
+    if (markerIndex === -1) break
+
+    let arrayStart = markerIndex + pushMarker.length
+    while (arrayStart < html.length && /\s/.test(html[arrayStart])) {
+      arrayStart++
+    }
+
+    const arrayEnd = findBalancedJsonEnd(html, arrayStart)
+    if (arrayEnd === -1) {
+      searchFrom = arrayStart + 1
+      continue
+    }
+
+    const rawArray = html.slice(arrayStart, arrayEnd + 1)
+    searchFrom = arrayEnd + 1
+
     try {
-      const args = JSON.parse(match[1]) as unknown[]
+      const args = JSON.parse(rawArray) as unknown[]
       for (const arg of args) {
         if (typeof arg === 'string') {
           combinedPayload += arg
@@ -212,7 +283,7 @@ export function extractVotedSongsFromHtml(html: string): VotedSong[] {
       }
     } catch {
       // Fallback: unescape basic JSON string escapes from the raw chunk
-      const raw = match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      const raw = rawArray.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
       extractTrackObjectsFromText(raw, songs, seen)
     }
   }
