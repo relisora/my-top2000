@@ -287,11 +287,11 @@ describe('snapshot generation', () => {
       assert.equal(light.songs[0].broadcastTime, undefined)
 
       delete chart.chartDate
-      const mockFetch = `globalThis.fetch = async () => ({ok:true,json:async()=>(${JSON.stringify(chart)})})`
+      const mockFetch = 'globalThis.fetch = async () => ({ok:true,json:async()=>JSON.parse(process.env.MOCK_CHART)})'
       const update = spawnSync(process.execPath, [
         '--import', `data:text/javascript,${encodeURIComponent(mockFetch)}`,
         new URL('../scripts/update-positions.mjs', import.meta.url).pathname, '2024',
-      ], { cwd: dir, encoding: 'utf8' })
+      ], { cwd: dir, encoding: 'utf8', env: { ...process.env, MOCK_CHART: JSON.stringify(chart) } })
       assert.equal(update.status, 0, update.stderr)
       light = JSON.parse(readFileSync(join(dir, 'positions_light.json'), 'utf8'))
       assert.equal(light.chartDate, '2024-12-25')
