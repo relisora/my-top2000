@@ -1,22 +1,30 @@
-# My top2000
+# My Top2000 (2026)
+
+Check if the songs from your NPO Radio 2 Top 2000 voting list made it into the 2026 chart, along with their ranking, movement, and broadcast time.
+
 ## Getting Started
 
-First, run the development server:
+Install dependencies and run the development server:
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser and paste your NPO Radio 2 Top 2000 sharing link (e.g. `https://npo.nl/luister/stem/npo-radio-2-top-2000-2026/inzending/...`).
 
-You can start editing the page by modifying `pages/index.tsx`. The page auto-updates as you edit the file.
+## Top 2000 Data
 
-[API routes](https://nextjs.org/docs/api-routes/introduction) can be accessed on [http://localhost:3000/api/hello](http://localhost:3000/api/hello). This endpoint can be edited in `pages/api/hello.ts`.
+The `/api/check` endpoint fetches the official NPO Radio 2 chart dynamically from `https://www.nporadio2.nl/api/charts/npo-radio-2-top-2000-van-2026-12-25` (cached in memory for 1 hour; override the default year with `TOP2000_YEAR`). It returns the selected `year` and matched `songs`. If refreshing fails, it uses an expired same-year cache or a bundled snapshot with matching edition metadata.
 
-The `pages/api` directory is mapped to `/api/*`. Files in this directory are treated as [API routes](https://nextjs.org/docs/api-routes/introduction) instead of React pages.
+To also refresh the local `positions.json` and `positions_light.json` snapshot files for offline fallback:
+
+```bash
+npm run update-data
+# or specify a year explicitly:
+npm run update-data -- 2026
+```
 
 ## Contributing
 
-Any contribution is highly appreciated, weather it is by creating an issue or a pull request.
+Any contribution is highly appreciated, whether it is by creating an issue or a pull request.

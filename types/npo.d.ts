@@ -15,4 +15,9 @@ declare module "npo" {
   interface Error {
     error: string
   }
+
+  interface CheckResult {
+    year: number
+    songs: Song[]
+  }
 }

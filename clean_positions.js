@@ -1,24 +1,22 @@
-import fs from "fs"
-import positions from './positions.json' assert { type: "json" };
+const fs = require('fs')
 
-const light_positions = positions.positions.map(song => {
-  return {
-    artist: song.track.artist,
-    title: song.track.title,
-    historyUrl: song.track.historyUrl,
-    coverUrl: song.track.coverUrl,
-    previewUrl: song.track.previewUrl,
-    broadcastTime: song.broadcastUnixTime,
-    position: {
-      current: song.position.current,
-      previous: song.position.previous,
-    }
-  }
-})
+const positions = JSON.parse(fs.readFileSync('./positions.json', 'utf8'))
 
-fs.writeFile('./positions_light.json', JSON.stringify(light_positions), err => {
-  if (err) {
-    console.error(err);
-  }
-  console.log('done!')
-});
+const lightPositions = positions.positions.map((song) => ({
+  artist: song.track.artist,
+  title: song.track.title,
+  historyUrl: song.track.historyUrl,
+  coverUrl: song.track.coverUrl ?? null,
+  previewUrl: song.track.previewUrl,
+  broadcastTime: song.broadcastUnixTime,
+  position: {
+    current: song.position.current,
+    previous: song.position.previous,
+  },
+}))
+
+fs.writeFileSync('./positions_light.json', JSON.stringify({
+  chartDate: positions.chartDate,
+  songs: lightPositions,
+}))
+console.log(`Wrote ${lightPositions.length} positions to positions_light.json`)
