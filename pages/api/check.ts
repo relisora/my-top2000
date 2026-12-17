@@ -1,44 +1,145 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { Error, Song } from 'npo'
-import positions from '../../positions_light.json' assert { type: "json" };
+import type { Error as ApiError, Song } from 'npo'
+import positionsLight from '../../positions_light.json'
+import {
+  DEFAULT_TOP2000_YEAR,
+  extractVotedSongsFromHtml,
+  getChartApiUrl,
+  matchAndSortSongs,
+  NpoChartResponse,
+  resolveShareTarget,
+  transformChartPositions,
+  VotedSong,
+} from '../../lib/top2000'
 
-const song_list_base = "https://backend.stem.nporadio.nl/api/form/top2000-2022/"
+const CHART_CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
+const chartCache = new Map<number, { fetchedAt: number; songs: Song[] }>()
+
+function getBundledChartYear(songs: Song[]): number | null {
+  const firstTimed = songs.find((s) => typeof s.broadcastTime === 'number')
+  if (!firstTimed?.broadcastTime) return null
+  return new Date(firstTimed.broadcastTime).getUTCFullYear()
+}
+
+async function getChartPositions(year: number): Promise<Song[]> {
+  const cached = chartCache.get(year)
+  if (cached && Date.now() - cached.fetchedAt < CHART_CACHE_TTL_MS) {
+    return cached.songs
+  }
+
+  try {
+    const response = await fetch(getChartApiUrl(year), {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'my-top2000/2026',
+      },
+    })
+
+    if (response.ok) {
+      const data = (await response.json()) as NpoChartResponse
+      const songs = transformChartPositions(data)
+      if (songs.length > 0) {
+        chartCache.set(year, { fetchedAt: Date.now(), songs })
+        return songs
+      }
+    }
+  } catch {
+    // Fall through to bundled snapshot check
+  }
+
+  const bundled = positionsLight as Song[]
+  if (getBundledChartYear(bundled) === year && bundled.length > 0) {
+    return bundled
+  }
+
+  throw new Error(`Could not load Top 2000 chart data for ${year}`)
+}
+
+async function fetchVotedSongs(shareUrl: string): Promise<{ songs: VotedSong[]; year: number }> {
+  const target = resolveShareTarget(shareUrl, DEFAULT_TOP2000_YEAR)
+  if (!target) {
+    throw new Error('INVALID_SHARE_URL')
+  }
+
+  if (target.kind === 'legacy-api') {
+    const response = await fetch(target.url)
+    if (!response.ok) {
+      throw new Error('FETCH_FAILED')
+    }
+    const raw = await response.json()
+    if (!Array.isArray(raw?.shortlist)) {
+      throw new Error('NO_SONGS_FOUND')
+    }
+    const songs: VotedSong[] = raw.shortlist
+      .filter((item: any) => item?._source?.artist && item?._source?.title)
+      .map((item: any) => ({
+        artist: String(item._source.artist),
+        title: String(item._source.title),
+        coverUrl: item._source.image ?? null,
+      }))
+    return { songs, year: target.year }
+  }
+
+  const response = await fetch(target.url, {
+    headers: {
+      Accept: 'text/html,application/xhtml+xml',
+      'User-Agent':
+        'Mozilla/5.0 (compatible; my-top2000/2026; +https://github.com/relisora/my-top2000)',
+    },
+  })
+
+  if (!response.ok) {
+    throw new Error('FETCH_FAILED')
+  }
+
+  const html = await response.text()
+  const songs = extractVotedSongsFromHtml(html)
+  if (songs.length === 0) {
+    throw new Error('NO_SONGS_FOUND')
+  }
+
+  return { songs, year: target.year }
+}
 
 export default async function handler(
   req: NextApiRequest,
-  res: NextApiResponse<Song[] | Error>
+  res: NextApiResponse<Song[] | ApiError>
 ) {
-  const sharing_id: string | undefined = String(req.query.share_url) // user song list url
+  const rawShareUrl =
+    typeof req.query.share_url === 'string' ? req.query.share_url.trim() : ''
 
-  if (!sharing_id) return res.json({ error: "no sharing url provided" })
+  if (!rawShareUrl) {
+    return res.status(400).json({ error: 'No sharing link provided.' })
+  }
 
-  const song_list_raw = await fetch(song_list_base + sharing_id).then(r => r.json()).catch(e => ({ error: true }))
-
-  if (song_list_raw.error) return res.status(404).json({ error: "could not fetch your song list" })
-
-  const song_list = song_list_raw.shortlist
-
-  let song_list_checked: Array<Song> = []
-
-  await Promise.all(song_list.map(async (song: any) => {
-    const song_details = positions.find(x => x.artist === song._source.artist && x.title === song._source.title)
-    const song_defaults = {
-      artist: song._source.artist,
-      title: song._source.title,
-      coverUrl: song._source.image,
-      position: {
-        current: 0,
-        previous: 0,
-      }
+  let votedResult: { songs: VotedSong[]; year: number }
+  try {
+    votedResult = await fetchVotedSongs(rawShareUrl)
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'INVALID_SHARE_URL') {
+      return res.status(400).json({
+        error:
+          'Invalid sharing link. Please paste your NPO Radio 2 Top 2000 sharing URL (e.g. https://npo.nl/luister/stem/npo-radio-2-top-2000-2026/inzending/...).',
+      })
     }
-    song_list_checked = [...song_list_checked, song_details || song_defaults]
-  }))
+    if (code === 'NO_SONGS_FOUND') {
+      return res.status(404).json({
+        error: 'Could not find any voted songs on that sharing page.',
+      })
+    }
+    return res.status(404).json({ error: 'Could not fetch your song list.' })
+  }
 
-  const song_list_ordered = song_list_checked.sort((a, b) => {
-    if (a.position.current === 0) return 1;
-    if (b.position.current === 0) return -1;
-    return a.position.current - b.position.current;
-  });
+  let chartPositions: Song[]
+  try {
+    chartPositions = await getChartPositions(votedResult.year)
+  } catch {
+    return res.status(502).json({
+      error: `Could not fetch Top 2000 chart data for ${votedResult.year}.`,
+    })
+  }
 
-  res.status(200).json(song_list_ordered)
+  const ordered = matchAndSortSongs(votedResult.songs, chartPositions)
+  return res.status(200).json(ordered)
 }

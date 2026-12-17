@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "update-data": "node scripts/update-positions.mjs",
+    "test": "node --test tests/top2000.test.mjs"
   },
   "dependencies": {
     "@chakra-ui/react": "^2.4.3",

@@ -19,6 +19,14 @@ const nextConfig = {
       {
         protocol: 'https',
         hostname: 'i.scdn.co',
+      },
+      {
+        protocol: 'https',
+        hostname: 'images.npo.nl',
+      },
+      {
+        protocol: 'https',
+        hostname: 'cms-assets.nporadio.nl',
       }
     ],
   },

@@ -1,63 +1,104 @@
-import { Box, Button, Flex, Heading, Hide, Input, Link, Show, Table, TableContainer, Tbody, Td, Th, Thead, Tr } from '@chakra-ui/react'
+import { Alert, AlertIcon, Box, Button, Flex, Heading, Hide, Input, Link, Show, Table, TableContainer, Tbody, Td, Th, Thead, Tr } from '@chakra-ui/react'
 import Head from 'next/head'
 import Image from 'next/image'
-import { SetStateAction, useState } from 'react'
+import { FormEvent, SetStateAction, useState } from 'react'
 import FeatherIcon from 'feather-icons-react';
 
-import { Error, Song } from 'npo'
+import { Error as ApiError, Song } from 'npo'
+
+const CURRENT_YEAR = 2026
 
 export default function Home() {
   const [isLoading, setLoading] = useState(false)
   const [shareUrl, setShareUrl] = useState('')
   const [songList, setSongList] = useState<Song[]>([])
+  const [error, setError] = useState<string | null>(null)
 
 
-  const changeShareUrl = (event: { target: { value: SetStateAction<string> } }) => setShareUrl(event.target.value)
-
-  const shareUrlInvalid = (): boolean => {
-    if (shareUrl === "") return true
-    return false
+  const changeShareUrl = (event: { target: { value: SetStateAction<string> } }) => {
+    setShareUrl(event.target.value)
+    if (error) setError(null)
   }
 
-  const checkSongs = async () => {
+  const shareUrlInvalid = (): boolean => {
+    return shareUrl.trim() === ""
+  }
+
+  const checkSongs = async (event?: FormEvent) => {
+    if (event) event.preventDefault()
+    if (shareUrlInvalid()) return
+
     setLoading(true)
-    const sharing_id = shareUrl.split("/").pop() // user song list ID
-    const fetchedSongList = await fetch(`/api/check?share_url=${sharing_id}`).then(r => r.json())
-    setSongList(fetchedSongList)
-    setLoading(false)
+    setError(null)
+    try {
+      const response = await fetch(`/api/check?share_url=${encodeURIComponent(shareUrl.trim())}`)
+      const payload: Song[] | ApiError = await response.json()
+      if (!response.ok || !Array.isArray(payload)) {
+        const message = !Array.isArray(payload) && payload?.error
+          ? payload.error
+          : 'Could not check your song list. Please verify your sharing link and try again.'
+        setError(message)
+        setSongList([])
+      } else {
+        setSongList(payload)
+      }
+    } catch {
+      setError('Network error while checking your song list. Please try again.')
+      setSongList([])
+    } finally {
+      setLoading(false)
+    }
   }
 
   const reset = () => {
     setSongList([])
+    setError(null)
   }
+
+  const formatHistoryHref = (historyUrl: string) =>
+    historyUrl.startsWith('http') ? historyUrl : `https://www.nporadio2.nl${historyUrl}`
 
   return (
     <div>
       <Head>
-        <title>My Top2000</title>
-        <meta name="description" content="Check if your songs made it to the top2000" />
+        <title>My Top2000 — {CURRENT_YEAR}</title>
+        <meta name="description" content={`Check if your songs made it to the ${CURRENT_YEAR} NPO Radio 2 Top 2000`} />
         <link rel="icon" href="/favicon.ico" />
       </Head>
 
       <main>
         <Flex minHeight="100vh" flexDirection="column">
           <Flex alignItems="center" flexDirection="column" flex={1} wrap="wrap">
-            <Heading my={10} as="h1">My TOP2000</Heading>
+            <Heading my={10} as="h1">My TOP2000 ({CURRENT_YEAR})</Heading>
             {(songList.length === 0 || isLoading) &&
-              <>
-                <Box mb={8} maxWidth="95%">
-                  Enter your sharing link in the box below. Once you click on Check, the app will automatically show you the position and brodcasting time of the songs you voted for!
+              <Flex as="form" onSubmit={checkSongs} alignItems="center" flexDirection="column" width="100%">
+                <Box mb={8} maxWidth="95%" textAlign="center">
+                  Enter your NPO Radio 2 Top 2000 sharing link in the box below. Once you click on Check, the app will automatically show you the position and broadcasting time of the songs you voted for!
                 </Box>
-                <Box mb={8} maxWidth="95%">
-                  To see your song broadcasting time, history and ranking, rotate your phone to landcape mode.
+                <Box mb={8} maxWidth="95%" textAlign="center">
+                  To see your song broadcasting time, history and ranking, rotate your phone to landscape mode.
                 </Box>
-                <Input width={750} maxWidth="95%" mb={6} value={shareUrl} onChange={changeShareUrl} isInvalid={shareUrlInvalid()} placeholder='Sharing link' />
-                <Button colorScheme='blue' onClick={checkSongs} disabled={shareUrlInvalid()}>Check</Button>
-              </>
+                <Input
+                  width={750}
+                  maxWidth="95%"
+                  mb={6}
+                  value={shareUrl}
+                  onChange={changeShareUrl}
+                  isInvalid={Boolean(error)}
+                  placeholder={`https://npo.nl/luister/stem/npo-radio-2-top-2000-${CURRENT_YEAR}/inzending/...`}
+                />
+                <Button type="submit" colorScheme='blue' isDisabled={shareUrlInvalid() || isLoading} isLoading={isLoading}>Check</Button>
+                {error && (
+                  <Alert status="error" mt={6} maxWidth="95%" width={750} borderRadius="md">
+                    <AlertIcon />
+                    {error}
+                  </Alert>
+                )}
+              </Flex>
             }
-            {isLoading && <div>Checking your song list...</div>}
+            {isLoading && <Box mt={4}>Checking your song list...</Box>}
             {songList.length > 0 && <div>
-              <Box mb={2} onClick={reset}><Flex><FeatherIcon icon="chevron-left" size="18"></FeatherIcon> Back</Flex></Box>
+              <Box mb={2} onClick={reset} cursor="pointer"><Flex alignItems="center"><FeatherIcon icon="chevron-left" size="18"></FeatherIcon> Back</Flex></Box>
               <TableContainer>
                 <Table size={{ lg: 'md', md: 'sm' }}>
                   <Thead>
@@ -79,12 +120,12 @@ export default function Home() {
                   </Thead>
                   <Tbody>
                     {songList.map(song =>
-                      <Tr key={song.title}>
+                      <Tr key={`${song.artist}-${song.title}`}>
                         <Show above="sm">
                           {song.coverUrl ?
                             <Td p={1}><Image src={song.coverUrl} width='44' height='44' alt={song.title}></Image></Td>
                             :
-                            !song.coverUrl && <Td p={1}><Image src="/default.png" width='44' height='44' alt={song.title}></Image></Td>
+                            <Td p={1}><Image src="/default.png" width='44' height='44' alt={song.title}></Image></Td>
                           }
                           <Td>{song.artist}</Td>
                         </Show>
@@ -108,8 +149,8 @@ export default function Home() {
                             new Date(song.broadcastTime).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', month: 'short', day: 'numeric', hour: 'numeric', minute: "numeric" })}</Td>
                           <Td>{song.historyUrl &&
                             (song.position.current <= song.position.previous ?
-                              <a href={"https://www.nporadio2.nl" + song.historyUrl} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-up" /></a>
-                              : <a href={"https://www.nporadio2.nl" + song.historyUrl} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-down" /></a>
+                              <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-up" /></a>
+                              : <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-down" /></a>
                             )}</Td>
                         </Show>
                       </Tr>
