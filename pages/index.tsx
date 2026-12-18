@@ -1,7 +1,7 @@
-import { Alert, AlertIcon, Box, Button, Flex, Heading, Hide, Input, Link, Show, Table, TableContainer, Tbody, Td, Th, Thead, Tr } from '@chakra-ui/react'
+import { Alert, Box, Button, Flex, Heading, Input, Link, Table } from '@chakra-ui/react'
 import Head from 'next/head'
 import Image from 'next/image'
-import { FormEvent, SetStateAction, useEffect, useState } from 'react'
+import { ChangeEvent, FormEvent, useState } from 'react'
 import FeatherIcon from 'feather-icons-react';
 
 import { CheckResult, Error as ApiError, Song } from 'npo'
@@ -10,11 +10,8 @@ const CURRENT_YEAR = 2026
 const DEFAULT_COVER_URL = '/default.png'
 
 function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string }) {
-  const [src, setSrc] = useState(coverUrl || DEFAULT_COVER_URL)
-
-  useEffect(() => {
-    setSrc(coverUrl || DEFAULT_COVER_URL)
-  }, [coverUrl])
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const src = coverUrl && failedUrl !== coverUrl ? coverUrl : DEFAULT_COVER_URL
 
   return (
     <Image
@@ -26,8 +23,8 @@ function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string
       referrerPolicy="no-referrer"
       style={{ objectFit: 'cover' }}
       onError={() => {
-        if (src !== DEFAULT_COVER_URL) {
-          setSrc(DEFAULT_COVER_URL)
+        if (coverUrl && failedUrl !== coverUrl) {
+          setFailedUrl(coverUrl)
         }
       }}
     />
@@ -42,7 +39,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null)
 
 
-  const changeShareUrl = (event: { target: { value: SetStateAction<string> } }) => {
+  const changeShareUrl = (event: ChangeEvent<HTMLInputElement>) => {
     setShareUrl(event.target.value)
     if (error) setError(null)
   }
@@ -100,7 +97,7 @@ export default function Home() {
       <main>
         <Flex minHeight="100vh" flexDirection="column">
           <Flex alignItems="center" flexDirection="column" flex={1} wrap="wrap">
-            <Heading my={10} as="h1">My TOP2000 ({songList.length > 0 && !isLoading ? chartYear : CURRENT_YEAR})</Heading>
+            <Heading my={10} as="h1" size="3xl">My TOP2000 ({songList.length > 0 && !isLoading ? chartYear : CURRENT_YEAR})</Heading>
             {(songList.length === 0 || isLoading) &&
               <Flex as="form" onSubmit={checkSongs} alignItems="center" flexDirection="column" width="100%">
                 <Box mb={8} maxWidth="95%" textAlign="center">
@@ -115,81 +112,70 @@ export default function Home() {
                   mb={6}
                   value={shareUrl}
                   onChange={changeShareUrl}
-                  isInvalid={Boolean(error)}
+                  aria-invalid={Boolean(error)}
+                  borderColor={error ? 'red.500' : undefined}
                   placeholder={`https://npo.nl/luister/stem/npo-radio-2-top-2000-${CURRENT_YEAR}/inzending/...`}
                 />
-                <Button type="submit" colorScheme='blue' isDisabled={shareUrlInvalid() || isLoading} isLoading={isLoading}>Check</Button>
+                <Button type="submit" colorPalette="blue" disabled={shareUrlInvalid() || isLoading} loading={isLoading}>Check</Button>
                 {error && (
-                  <Alert status="error" mt={6} maxWidth="95%" width={750} borderRadius="md">
-                    <AlertIcon />
-                    {error}
-                  </Alert>
+                  <Alert.Root status="error" mt={6} maxWidth="95%" width={750} borderRadius="md">
+                    <Alert.Indicator />
+                    <Alert.Title>{error}</Alert.Title>
+                  </Alert.Root>
                 )}
               </Flex>
             }
             {isLoading && <Box mt={4}>Checking your song list...</Box>}
             {songList.length > 0 && <div>
-              <Box mb={2} onClick={reset} cursor="pointer"><Flex alignItems="center"><FeatherIcon icon="chevron-left" size="18"></FeatherIcon> Back</Flex></Box>
-              <TableContainer>
-                <Table size={{ lg: 'md', md: 'sm' }}>
-                  <Thead>
-                    <Tr>
-                      <Show above="sm">
-                        <Th></Th>
-                        <Th>Artist</Th>
-                      </Show>
-                      <Hide above="sm">
-                        <Th>TOP</Th>
-                      </Hide>
-                      <Th>Title</Th>
-                      <Show above="sm">
-                        <Th>Rank</Th>
-                        <Th>Broadcast</Th>
-                        <Th></Th>
-                      </Show>
-                    </Tr>
-                  </Thead>
-                  <Tbody>
+              <Box mb={2} onClick={reset} cursor="pointer"><Flex alignItems="center"><FeatherIcon icon="chevron-left" size={18} /> Back</Flex></Box>
+              <Table.ScrollArea>
+                <Table.Root size={{ lg: 'md', md: 'sm' }}>
+                  <Table.Header>
+                    <Table.Row>
+                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}></Table.ColumnHeader>
+                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Artist</Table.ColumnHeader>
+                      <Table.ColumnHeader display={{ base: 'table-cell', sm: 'none' }}>TOP</Table.ColumnHeader>
+                      <Table.ColumnHeader>Title</Table.ColumnHeader>
+                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Rank</Table.ColumnHeader>
+                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Broadcast</Table.ColumnHeader>
+                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}></Table.ColumnHeader>
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
                     {songList.map(song =>
-                      <Tr key={`${song.artist}-${song.title}`}>
-                        <Show above="sm">
-                          <Td p={1}><SongCover coverUrl={song.coverUrl} title={song.title} /></Td>
-                          <Td>{song.artist}</Td>
-                        </Show>
-                        <Hide above="sm">
-                          <Td>{song.position.current ? <FeatherIcon icon="check" color="green" /> : <FeatherIcon icon="x" color="red" />}</Td>
-                        </Hide>
-                        <Td>{song.title}</Td>
-                        <Show above="sm">
-                          <Td>
-                            {!song.position.current && <FeatherIcon icon="x" color="red" />}
-                            {(!!song.position.current && song.position.previous === 0)
-                              && <Flex><FeatherIcon icon="plus" color="green" />{song.position.current}</Flex>}
-                            {(!!song.position.current && song.position.current < song.position.previous)
-                              && <Flex><FeatherIcon icon="chevron-up" color="green" />{song.position.current}</Flex>}
-                            {(!!song.position.current && song.position.current > song.position.previous && song.position.previous !== 0)
-                              && <Flex><FeatherIcon icon="chevron-down" color="orange" />{song.position.current}</Flex>}
-                            {(!!song.position.current && song.position.current === song.position.previous)
-                              && <Flex><FeatherIcon icon="minus" />{song.position.current}</Flex>}
-                          </Td>
-                          <Td>{song.broadcastTime &&
-                            new Date(song.broadcastTime).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', month: 'short', day: 'numeric', hour: 'numeric', minute: "numeric" })}</Td>
-                          <Td>{song.historyUrl &&
-                            (song.position.current <= song.position.previous ?
-                              <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-up" /></a>
-                              : <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-down" /></a>
-                            )}</Td>
-                        </Show>
-                      </Tr>
+                      <Table.Row key={`${song.artist}-${song.title}`}>
+                        <Table.Cell p={1} display={{ base: 'none', sm: 'table-cell' }}><SongCover coverUrl={song.coverUrl} title={song.title} /></Table.Cell>
+                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.artist}</Table.Cell>
+                        <Table.Cell display={{ base: 'table-cell', sm: 'none' }}>{song.position.current ? <FeatherIcon icon="check" color="green" /> : <FeatherIcon icon="x" color="red" />}</Table.Cell>
+                        <Table.Cell>{song.title}</Table.Cell>
+                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>
+                          {!song.position.current && <FeatherIcon icon="x" color="red" />}
+                          {(!!song.position.current && song.position.previous === 0)
+                            && <Flex><FeatherIcon icon="plus" color="green" />{song.position.current}</Flex>}
+                          {(!!song.position.current && song.position.current < song.position.previous)
+                            && <Flex><FeatherIcon icon="chevron-up" color="green" />{song.position.current}</Flex>}
+                          {(!!song.position.current && song.position.current > song.position.previous && song.position.previous !== 0)
+                            && <Flex><FeatherIcon icon="chevron-down" color="orange" />{song.position.current}</Flex>}
+                          {(!!song.position.current && song.position.current === song.position.previous)
+                            && <Flex><FeatherIcon icon="minus" />{song.position.current}</Flex>}
+                        </Table.Cell>
+                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.broadcastTime &&
+                          new Date(song.broadcastTime).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', month: 'short', day: 'numeric', hour: 'numeric', minute: "numeric" })}</Table.Cell>
+                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.historyUrl &&
+                          (song.position.current <= song.position.previous ?
+                            <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-up" /></a>
+                            : <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-down" /></a>
+                          )}</Table.Cell>
+                      </Table.Row>
                     )}
-                  </Tbody>
-                </Table>
-              </TableContainer>
+                  </Table.Body>
+                </Table.Root>
+              </Table.ScrollArea>
             </div>}
           </Flex>
           <Box p={2} pt={4}>
             This site does not use any cookie 🍪. <br />
-            Made with ♥️ by <Link href="https://github.com/engelrolling" isExternal color="teal.500">Guillaume</Link>. Source available <Link href="https://github.com/engelrolling/my-top2000" isExternal color="teal.500">here</Link>.
+            Made with ♥️ by <Link href="https://github.com/engelrolling" target="_blank" rel="noopener noreferrer" color="teal.500">Guillaume</Link>. Source available <Link href="https://github.com/engelrolling/my-top2000" target="_blank" rel="noopener noreferrer" color="teal.500">here</Link>.
           </Box>
         </Flex>
       </main>
