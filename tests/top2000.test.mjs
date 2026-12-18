@@ -8,6 +8,8 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as top2000 from '../lib/top2000.ts'
 import {
+  buildShareInputFromQuery,
+  buildShareQuery,
   getChartApiUrl,
   resolveShareTarget,
   extractVotedSongsFromHtml,
@@ -73,6 +75,56 @@ describe('resolveShareTarget', () => {
     assert.equal(resolveShareTarget('https://npo.nl/other/path'), null)
     assert.equal(resolveShareTarget('http://127.0.0.1/admin'), null)
     assert.equal(resolveShareTarget('   '), null)
+  })
+})
+
+describe('buildShareQuery & buildShareInputFromQuery', () => {
+  it('extracts only the sharing id for default-year NPO links and bare IDs', () => {
+    assert.deepEqual(
+      buildShareQuery(
+        'https://npo.nl/luister/stem/npo-radio-2-top-2000-2026/inzending/019ae423-5404-729d-818e-b85e011a546f/?utm_source=share',
+        2026
+      ),
+      { id: '019ae423-5404-729d-818e-b85e011a546f' }
+    )
+    assert.deepEqual(
+      buildShareQuery('019ae423-5404-729d-818e-b85e011a546f', 2026),
+      { id: '019ae423-5404-729d-818e-b85e011a546f' }
+    )
+  })
+
+  it('preserves year and legacy source for non-default or legacy share links', () => {
+    assert.deepEqual(
+      buildShareQuery(
+        'https://npo.nl/luister/stem/npo-radio-2-top-2000-2025/inzending/019ae423-5404-729d-818e-b85e011a546f',
+        2026
+      ),
+      { id: '019ae423-5404-729d-818e-b85e011a546f', year: '2025' }
+    )
+    assert.deepEqual(
+      buildShareQuery('https://stem.nporadio2.nl/top2000-2022/share/abc123def456', 2026),
+      { id: 'abc123def456', year: '2022', source: 'legacy' }
+    )
+    assert.equal(buildShareQuery('https://evil.example.com/inzending/123', 2026), null)
+  })
+
+  it('reconstructs valid share inputs from URL query parameters and rejects invalid ones', () => {
+    assert.equal(
+      buildShareInputFromQuery({ id: '019ae423-5404-729d-818e-b85e011a546f' }, 2026),
+      '019ae423-5404-729d-818e-b85e011a546f'
+    )
+    assert.equal(
+      buildShareInputFromQuery({ id: ['019ae423-5404-729d-818e-b85e011a546f'], year: '2025' }, 2026),
+      'https://npo.nl/luister/stem/npo-radio-2-top-2000-2025/inzending/019ae423-5404-729d-818e-b85e011a546f'
+    )
+    assert.equal(
+      buildShareInputFromQuery({ id: 'abc123def456', year: '2022', source: 'legacy' }, 2026),
+      'https://stem.nporadio2.nl/top2000-2022/share/abc123def456'
+    )
+    assert.equal(buildShareInputFromQuery({ id: 'bad/id' }, 2026), null)
+    assert.equal(buildShareInputFromQuery({ id: 'abc123', year: 'not-a-year' }, 2026), null)
+    assert.equal(buildShareInputFromQuery({ id: 'abc123', source: 'unknown' }, 2026), null)
+    assert.equal(buildShareInputFromQuery({}, 2026), null)
   })
 })
 
