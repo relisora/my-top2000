@@ -1,12 +1,38 @@
 import { Alert, AlertIcon, Box, Button, Flex, Heading, Hide, Input, Link, Show, Table, TableContainer, Tbody, Td, Th, Thead, Tr } from '@chakra-ui/react'
 import Head from 'next/head'
 import Image from 'next/image'
-import { FormEvent, SetStateAction, useState } from 'react'
+import { FormEvent, SetStateAction, useEffect, useState } from 'react'
 import FeatherIcon from 'feather-icons-react';
 
 import { CheckResult, Error as ApiError, Song } from 'npo'
 
 const CURRENT_YEAR = 2026
+const DEFAULT_COVER_URL = '/default.png'
+
+function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string }) {
+  const [src, setSrc] = useState(coverUrl || DEFAULT_COVER_URL)
+
+  useEffect(() => {
+    setSrc(coverUrl || DEFAULT_COVER_URL)
+  }, [coverUrl])
+
+  return (
+    <Image
+      src={src}
+      width={44}
+      height={44}
+      alt={title}
+      unoptimized
+      referrerPolicy="no-referrer"
+      style={{ objectFit: 'cover' }}
+      onError={() => {
+        if (src !== DEFAULT_COVER_URL) {
+          setSrc(DEFAULT_COVER_URL)
+        }
+      }}
+    />
+  )
+}
 
 export default function Home() {
   const [isLoading, setLoading] = useState(false)
@@ -127,11 +153,7 @@ export default function Home() {
                     {songList.map(song =>
                       <Tr key={`${song.artist}-${song.title}`}>
                         <Show above="sm">
-                          {song.coverUrl ?
-                            <Td p={1}><Image src={song.coverUrl} width='44' height='44' alt={song.title}></Image></Td>
-                            :
-                            <Td p={1}><Image src="/default.png" width='44' height='44' alt={song.title}></Image></Td>
-                          }
+                          <Td p={1}><SongCover coverUrl={song.coverUrl} title={song.title} /></Td>
                           <Td>{song.artist}</Td>
                         </Show>
                         <Hide above="sm">
