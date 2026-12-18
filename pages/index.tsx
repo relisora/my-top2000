@@ -1,13 +1,22 @@
 import { Alert, Box, Button, Flex, Heading, Input, Link, Table } from '@chakra-ui/react'
 import Head from 'next/head'
 import Image from 'next/image'
-import { ChangeEvent, FormEvent, useState } from 'react'
+import { useRouter } from 'next/router'
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import FeatherIcon from 'feather-icons-react';
 
 import { CheckResult, Error as ApiError, Song } from 'npo'
+import { buildShareInputFromQuery, buildShareQuery, ShareQueryParams } from '../lib/top2000'
 
 const CURRENT_YEAR = 2026
 const DEFAULT_COVER_URL = '/default.png'
+
+function serializeShareQuery(query: ShareQueryParams): string {
+  const params = new URLSearchParams({ id: query.id })
+  if (query.year) params.set('year', query.year)
+  if (query.source) params.set('source', query.source)
+  return params.toString()
+}
 
 function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
@@ -31,56 +40,148 @@ function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string
   )
 }
 
-export default function Home() {
-  const [isLoading, setLoading] = useState(false)
-  const [shareUrl, setShareUrl] = useState('')
-  const [songList, setSongList] = useState<Song[]>([])
-  const [chartYear, setChartYear] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+interface SearchResult {
+  key: string | null
+  songs: Song[]
+  year: number | null
+  error: string | null
+}
 
+const EMPTY_RESULT: SearchResult = {
+  key: null,
+  songs: [],
+  year: null,
+  error: null,
+}
+
+export default function Home() {
+  const router = useRouter()
+  const [isSubmitting, setSubmitting] = useState(false)
+  const [shareUrl, setShareUrl] = useState('')
+  const [result, setResult] = useState<SearchResult>(EMPTY_RESULT)
+  const abortControllerRef = useRef<AbortController | null>(null)
+
+  const queryId = Array.isArray(router.query.id) ? router.query.id[0] : router.query.id
+  const queryYear = Array.isArray(router.query.year) ? router.query.year[0] : router.query.year
+  const querySource = Array.isArray(router.query.source) ? router.query.source[0] : router.query.source
+
+  const rawId = queryId?.trim() ?? ''
+  const rawYear = queryYear?.trim() ?? ''
+  const rawSource = querySource?.trim() ?? ''
+
+  let queryKey: string | null = null
+  if (router.isReady && rawId) {
+    const keyParams = new URLSearchParams({ id: rawId })
+    if (rawYear) keyParams.set('year', rawYear)
+    if (rawSource) keyParams.set('source', rawSource)
+    queryKey = keyParams.toString()
+  }
+
+  const shareInputFromQuery = router.isReady && rawId
+    ? buildShareInputFromQuery({ id: queryId, year: queryYear, source: querySource }, CURRENT_YEAR)
+    : null
+
+  const isQueryLoading = Boolean(router.isReady && shareInputFromQuery && result.key !== queryKey)
+  const isLoading = isSubmitting || isQueryLoading
+  const hasMatchingResult = result.key === queryKey
+  const songList = hasMatchingResult ? result.songs : []
+  const chartYear = hasMatchingResult ? result.year : null
+  const invalidQueryError = router.isReady && rawId && !shareInputFromQuery
+    ? `Invalid sharing link. Please paste your NPO Radio 2 Top 2000 sharing URL (e.g. https://npo.nl/luister/stem/npo-radio-2-top-2000-${CURRENT_YEAR}/inzending/...).`
+    : null
+  const error = (hasMatchingResult ? result.error : null) ?? invalidQueryError
 
   const changeShareUrl = (event: ChangeEvent<HTMLInputElement>) => {
     setShareUrl(event.target.value)
-    if (error) setError(null)
+    if (result.error) {
+      setResult((prev) => ({ ...prev, error: null }))
+    }
   }
 
   const shareUrlInvalid = (): boolean => {
     return shareUrl.trim() === ""
   }
 
-  const checkSongs = async (event?: FormEvent) => {
-    if (event) event.preventDefault()
-    if (shareUrlInvalid()) return
-
-    setLoading(true)
-    setError(null)
+  const requestSongs = useCallback(async (input: string, signal?: AbortSignal): Promise<Omit<SearchResult, 'key'> | null> => {
     try {
-      const response = await fetch(`/api/check?share_url=${encodeURIComponent(shareUrl.trim())}`)
+      const response = await fetch(`/api/check?share_url=${encodeURIComponent(input.trim())}`, { signal })
       const payload: CheckResult | ApiError = await response.json()
+      if (signal?.aborted) return null
       if (!response.ok || !('songs' in payload) || !Array.isArray(payload.songs) || typeof payload.year !== 'number') {
         const message = 'error' in payload && payload.error
           ? payload.error
           : 'Could not check your song list. Please verify your sharing link and try again.'
-        setError(message)
-        setSongList([])
-        setChartYear(null)
-      } else {
-        setSongList(payload.songs)
-        setChartYear(payload.year)
+        return { songs: [], year: null, error: message }
       }
-    } catch {
-      setError('Network error while checking your song list. Please try again.')
-      setSongList([])
-      setChartYear(null)
-    } finally {
-      setLoading(false)
+      return { songs: payload.songs, year: payload.year, error: null }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return null
+      }
+      return {
+        songs: [],
+        year: null,
+        error: 'Network error while checking your song list. Please try again.',
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!router.isReady || !shareInputFromQuery || !queryKey) return
+    if (result.key === queryKey) return
+
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
+    void requestSongs(shareInputFromQuery, controller.signal).then((fetched) => {
+      if (!fetched || controller.signal.aborted) return
+      setShareUrl((prev) => (prev.trim() ? prev : shareInputFromQuery))
+      setResult({ key: queryKey, ...fetched })
+    })
+
+    return () => {
+      controller.abort()
+    }
+  }, [router.isReady, shareInputFromQuery, queryKey, result.key, requestSongs])
+
+  const checkSongs = async (event?: FormEvent) => {
+    if (event) event.preventDefault()
+    if (shareUrlInvalid()) return
+
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
+    setSubmitting(true)
+    const trimmed = shareUrl.trim()
+    const fetched = await requestSongs(trimmed, controller.signal)
+    if (!fetched || controller.signal.aborted) return
+
+    setSubmitting(false)
+
+    if (fetched.error) {
+      setResult({ key: queryKey, ...fetched })
+      return
+    }
+
+    const shareQuery = buildShareQuery(trimmed, CURRENT_YEAR)
+    const nextKey = shareQuery ? serializeShareQuery(shareQuery) : queryKey
+    setResult({ key: nextKey, ...fetched })
+
+    if (shareQuery && nextKey !== queryKey) {
+      void router.push({ pathname: '/', query: { ...shareQuery } }, undefined, { shallow: true })
     }
   }
 
   const reset = () => {
-    setSongList([])
-    setChartYear(null)
-    setError(null)
+    abortControllerRef.current?.abort()
+    setSubmitting(false)
+    if (queryId || queryYear || querySource) {
+      void router.push('/', undefined, { shallow: true })
+    } else {
+      setResult(EMPTY_RESULT)
+    }
   }
 
   const formatHistoryHref = (historyUrl: string) =>

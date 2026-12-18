@@ -97,10 +97,94 @@ export function transformChartPositions(rawChart: NpoChartResponse): Song[] {
 }
 
 const BARE_ID_PATTERN = /^[a-zA-Z0-9-]+$/
+const YEAR_PATTERN = /^\d{4}$/
 const NPO_INZENDING_PATH_PATTERN =
   /^\/luister\/stem\/npo-radio-2-top-2000-(\d{4})\/inzending\/([a-zA-Z0-9-]+)\/?$/
 const LEGACY_SHARE_PATH_PATTERN =
   /^\/top2000-(\d{4})\/share\/([a-zA-Z0-9-]+)\/?$/
+
+export interface ShareQueryParams {
+  id: string
+  year?: string
+  source?: 'legacy'
+}
+
+function getQueryValue(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return (value[0] ?? '').trim()
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function buildShareQuery(
+  rawInput: string,
+  defaultYear: number = DEFAULT_TOP2000_YEAR
+): ShareQueryParams | null {
+  const input = rawInput.trim()
+  if (!input) return null
+
+  if (BARE_ID_PATTERN.test(input)) {
+    return { id: input }
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(input)
+  } catch {
+    return null
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null
+  }
+
+  const host = parsed.hostname.toLowerCase()
+
+  if (host === 'npo.nl' || host === 'www.npo.nl') {
+    const match = parsed.pathname.match(NPO_INZENDING_PATH_PATTERN)
+    if (!match) return null
+    const year = Number(match[1])
+    const id = match[2]
+    return year === defaultYear ? { id } : { id, year: String(year) }
+  }
+
+  if (host === 'stem.nporadio2.nl') {
+    const match = parsed.pathname.match(LEGACY_SHARE_PATH_PATTERN)
+    if (!match) return null
+    const year = Number(match[1])
+    const id = match[2]
+    return { id, year: String(year), source: 'legacy' }
+  }
+
+  return null
+}
+
+export function buildShareInputFromQuery(
+  query: {
+    id?: string | string[]
+    year?: string | string[]
+    source?: string | string[]
+  },
+  defaultYear: number = DEFAULT_TOP2000_YEAR
+): string | null {
+  const id = getQueryValue(query.id)
+  if (!id || !BARE_ID_PATTERN.test(id)) return null
+
+  const rawYear = getQueryValue(query.year)
+  if (rawYear && !YEAR_PATTERN.test(rawYear)) return null
+  const year = rawYear ? Number(rawYear) : null
+
+  const source = getQueryValue(query.source)
+  if (source && source !== 'legacy') return null
+
+  if (source === 'legacy') {
+    return `https://stem.nporadio2.nl/top2000-${year ?? defaultYear}/share/${id}`
+  }
+
+  if (year !== null && year !== defaultYear) {
+    return `https://npo.nl/luister/stem/npo-radio-2-top-2000-${year}/inzending/${id}`
+  }
+
+  return id
+}
 
 export function resolveShareTarget(
   rawInput: string,
