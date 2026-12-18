@@ -1,7 +1,9 @@
 declare module "npo" {
   interface Song {
+    id?: string
     artist: string
     title: string
+    detailUrl?: string
     historyUrl?: string
     coverUrl: string | null
     previewUrl?: string
