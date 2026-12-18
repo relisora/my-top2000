@@ -42,6 +42,35 @@ export function getChartApiUrl(year: number = DEFAULT_TOP2000_YEAR): string {
   return `https://www.nporadio2.nl/api/charts/${prefix}top-2000-van-${year}-12-25`
 }
 
+export function normalizeCoverUrl(rawUrl: unknown, baseOrigin?: string): string | null {
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return null
+
+  let candidate = trimmed
+  if (candidate.startsWith('//')) {
+    candidate = `https:${candidate}`
+  }
+
+  let parsed: URL
+  try {
+    if (candidate.startsWith('/')) {
+      if (!baseOrigin) return null
+      parsed = new URL(candidate, baseOrigin)
+    } else {
+      parsed = new URL(candidate)
+    }
+  } catch {
+    return null
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null
+  }
+
+  return parsed.toString()
+}
+
 export function transformChartPositions(rawChart: NpoChartResponse): Song[] {
   if (!rawChart || !Array.isArray(rawChart.positions)) {
     return []
@@ -52,7 +81,7 @@ export function transformChartPositions(rawChart: NpoChartResponse): Song[] {
       artist: song.track.artist,
       title: song.track.title,
       historyUrl: song.track.historyUrl,
-      coverUrl: song.track.coverUrl ?? null,
+      coverUrl: normalizeCoverUrl(song.track.coverUrl, 'https://www.nporadio2.nl'),
       previewUrl: song.track.previewUrl,
       broadcastTime: song.broadcastUnixTime,
       position: {
@@ -255,12 +284,18 @@ function setBestSong(map: Map<string, Song>, key: string, song: Song): void {
 }
 
 function extractCoverUrl(record: Record<string, unknown>): string | null {
-  for (const key of ['coverUrl', 'image', 'imageUrl', 'artwork']) {
+  for (const key of ['coverUrl', 'image', 'imageUrl', 'artwork', 'artworkUrl', 'cover', 'thumbnail', 'thumbnailUrl']) {
     const val = record[key]
-    if (typeof val === 'string' && val.trim()) return val
+    if (typeof val === 'string') {
+      const normalized = normalizeCoverUrl(val, 'https://npo.nl')
+      if (normalized) return normalized
+    }
     if (val && typeof val === 'object' && !Array.isArray(val)) {
-      const nestedUrl = (val as Record<string, unknown>).url
-      if (typeof nestedUrl === 'string' && nestedUrl.trim()) return nestedUrl
+      const nested = val as Record<string, unknown>
+      const normalized =
+        normalizeCoverUrl(nested.url, 'https://npo.nl') ??
+        normalizeCoverUrl(nested.src, 'https://npo.nl')
+      if (normalized) return normalized
     }
   }
   return null
@@ -513,13 +548,21 @@ export function matchAndSortSongs(
     }
   }
 
-  const checked: Song[] = votedSongs.map((voted) => {
+  const applyCoverFallback = (matched: Song, voted: VotedSong): Song => {
+    const resolvedCoverUrl =
+      normalizeCoverUrl(matched.coverUrl, 'https://www.nporadio2.nl') ??
+      normalizeCoverUrl(voted.coverUrl, 'https://npo.nl')
+    if (resolvedCoverUrl === matched.coverUrl) return matched
+    return { ...matched, coverUrl: resolvedCoverUrl }
+  }
+
+  const findMatchedSong = (voted: VotedSong): Song | null => {
     if (voted.id && UUID_PATTERN.test(voted.id)) {
       const byId = idMap.get(voted.id.toLowerCase())
       if (byId?.length === 1) return byId[0]
       if (byId && byId.length > 1) {
-        const [matched] = matchAndSortSongs([{ ...voted, id: undefined }], byId)
-        if (byId.indexOf(matched) !== -1) return matched
+        const [matched] = matchAndSortSongs([{ ...voted, id: undefined, coverUrl: null }], byId)
+        if (matched && matched.position.current > 0) return matched
       }
     }
 
@@ -615,10 +658,17 @@ export function matchAndSortSongs(
 
     if (stripped) return stripped
 
+    return null
+  }
+
+  const checked: Song[] = votedSongs.map((voted) => {
+    const matched = findMatchedSong(voted)
+    if (matched) return applyCoverFallback(matched, voted)
+
     return {
       artist: voted.artist,
       title: voted.title,
-      coverUrl: voted.coverUrl ?? null,
+      coverUrl: normalizeCoverUrl(voted.coverUrl, 'https://npo.nl'),
       position: {
         current: 0,
         previous: 0,

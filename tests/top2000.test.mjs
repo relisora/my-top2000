@@ -12,6 +12,7 @@ import {
   resolveShareTarget,
   extractVotedSongsFromHtml,
   matchAndSortSongs,
+  normalizeCoverUrl,
   slugifyNpo,
   transformChartPositions,
 } from '../lib/top2000.ts'
@@ -131,6 +132,35 @@ describe('extractVotedSongsFromHtml', () => {
 
     const songs = extractVotedSongsFromHtml(html)
     assert.deepEqual(songs, [{ artist: 'Dolly Parton', title: 'Jolene', coverUrl: null }])
+  })
+
+  it('normalizes relative, protocol-relative, and nested cover URLs and drops invalid ones', () => {
+    assert.equal(
+      normalizeCoverUrl('//broadcast-images.nporadio.nl/cover.jpg'),
+      'https://broadcast-images.nporadio.nl/cover.jpg'
+    )
+    assert.equal(
+      normalizeCoverUrl('/media/cover.jpg', 'https://www.nporadio2.nl'),
+      'https://www.nporadio2.nl/media/cover.jpg'
+    )
+    assert.equal(normalizeCoverUrl('/media/cover.jpg'), null)
+    assert.equal(normalizeCoverUrl('javascript:alert(1)'), null)
+    assert.equal(normalizeCoverUrl('not-a-url'), null)
+
+    const html = `<html><head><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+      tracks: [
+        { artist: 'Artist A', title: 'Song A', image: '//cdn-images.dzcdn.net/a.jpg' },
+        { artist: 'Artist B', title: 'Song B', artwork: { src: '/images/b.jpg' } },
+        { artist: 'Artist C', title: 'Song C', coverUrl: 'invalid-cover' },
+      ],
+    })}</script></head></html>`
+
+    const songs = extractVotedSongsFromHtml(html)
+    assert.deepEqual(songs, [
+      { artist: 'Artist A', title: 'Song A', coverUrl: 'https://cdn-images.dzcdn.net/a.jpg' },
+      { artist: 'Artist B', title: 'Song B', coverUrl: 'https://npo.nl/images/b.jpg' },
+      { artist: 'Artist C', title: 'Song C', coverUrl: null },
+    ])
   })
 })
 
@@ -362,6 +392,44 @@ describe('transformChartPositions & matchAndSortSongs', () => {
       const [matched] = matchAndSortSongs([{ artist, title, coverUrl: null }], chart)
       assert.equal(matched.position.current, rank)
     }
+  })
+
+  it('falls back to the voted coverUrl when the matched chart entry has no coverUrl', () => {
+    const chart = transformChartPositions({
+      positions: [
+        {
+          position: { current: 50, previous: 55 },
+          track: { artist: 'Queen', title: 'Innuendo', coverUrl: null },
+        },
+        {
+          position: { current: 1, previous: 1 },
+          track: {
+            artist: 'Queen',
+            title: 'Bohemian Rhapsody',
+            coverUrl: 'https://broadcast-images.nporadio.nl/bohemian.jpg',
+          },
+        },
+      ],
+    })
+
+    const result = matchAndSortSongs(
+      [
+        {
+          artist: 'Queen',
+          title: 'Innuendo',
+          coverUrl: 'https://i.scdn.co/image/innuendo',
+        },
+        {
+          artist: 'Queen',
+          title: 'Bohemian Rhapsody',
+          coverUrl: 'https://i.scdn.co/image/bohemian',
+        },
+      ],
+      chart
+    )
+
+    assert.equal(result[0].coverUrl, 'https://broadcast-images.nporadio.nl/bohemian.jpg')
+    assert.equal(result[1].coverUrl, 'https://i.scdn.co/image/innuendo')
   })
 })
 

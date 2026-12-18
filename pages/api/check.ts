@@ -6,6 +6,7 @@ import {
   extractVotedSongsFromHtml,
   getChartApiUrl,
   matchAndSortSongs,
+  normalizeCoverUrl,
   NpoChartResponse,
   resolveShareTarget,
   transformChartPositions,
@@ -80,7 +81,7 @@ async function fetchVotedSongs(shareUrl: string): Promise<{ songs: VotedSong[]; 
       .map((item: any) => ({
         artist: String(item._source.artist),
         title: String(item._source.title),
-        coverUrl: item._source.image ?? null,
+        coverUrl: normalizeCoverUrl(item._source.image, 'https://stem.nporadio2.nl'),
       }))
     return { songs, year: target.year }
   }
