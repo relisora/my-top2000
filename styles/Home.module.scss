@@ -2,7 +2,7 @@ $paper: #f4ecdc;
 $ink: #1c1a17;
 $pine: #1d5c44;
 $brick: #b5462e;
-$gold: #9a6d00;
+$gold: #805b00;
 $serif: 'Fraunces', Georgia, serif;
 $sans: 'Inter', system-ui, sans-serif;
 
@@ -84,7 +84,8 @@ $sans: 'Inter', system-ui, sans-serif;
   }
 
   &:focus {
-    outline: none;
+    outline: 2px solid $pine;
+    outline-offset: 3px;
     border-bottom-color: $pine;
   }
 
@@ -221,7 +222,7 @@ $sans: 'Inter', system-ui, sans-serif;
 .up { color: #1d7a4f; }
 .down { color: $brick; }
 .new { color: $gold; }
-.muted { color: rgba($ink, 0.6); }
+.muted { color: rgba($ink, 0.7); }
 
 .history {
   display: inline-flex;
@@ -233,8 +234,6 @@ $sans: 'Inter', system-ui, sans-serif;
 }
 
 .trackOut {
-  .rank,
-  .songTitle,
   .cover {
     opacity: 0.45;
   }

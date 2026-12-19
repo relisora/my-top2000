@@ -268,7 +268,7 @@ export default function Home() {
                 <input
                   id="share-url"
                   className={styles.input}
-                  type="url"
+                  type="text"
                   inputMode="url"
                   autoComplete="off"
                   value={shareUrl}
