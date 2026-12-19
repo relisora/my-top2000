@@ -18,6 +18,14 @@ const CHART_FETCH_TIMEOUT_MS = 5000
 const chartCache = new Map<number, { fetchedAt: number; songs: Song[] }>()
 
 async function getChartPositions(year: number): Promise<Song[]> {
+  if (
+    typeof positionsLight.chartDate === 'string' &&
+    positionsLight.chartDate.startsWith(`${year}-`) &&
+    positionsLight.songs.length > 0
+  ) {
+    return positionsLight.songs as Song[]
+  }
+
   const cached = chartCache.get(year)
   if (cached && Date.now() - cached.fetchedAt < CHART_CACHE_TTL_MS) {
     return cached.songs
@@ -49,14 +57,6 @@ async function getChartPositions(year: number): Promise<Song[]> {
   }
 
   if (cached) return cached.songs
-
-  if (
-    typeof positionsLight.chartDate === 'string' &&
-    positionsLight.chartDate.startsWith(`${year}-`) &&
-    positionsLight.songs.length > 0
-  ) {
-    return positionsLight.songs as Song[]
-  }
 
   throw new Error(`Could not load Top 2000 chart data for ${year}`)
 }
