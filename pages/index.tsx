@@ -113,6 +113,7 @@ export default function Home() {
   const router = useRouter()
   const [isSubmitting, setSubmitting] = useState(false)
   const [shareUrl, setShareUrl] = useState('')
+  const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [result, setResult] = useState<SearchResult>(EMPTY_RESULT)
   const abortControllerRef = useRef<AbortController | null>(null)
 
@@ -232,11 +233,37 @@ export default function Home() {
   const reset = () => {
     abortControllerRef.current?.abort()
     setSubmitting(false)
+    setShareStatus('idle')
     if (queryId || queryYear || querySource) {
       void router.push('/', undefined, { shallow: true })
     } else {
       setResult(EMPTY_RESULT)
     }
+  }
+
+  const copyShareUrl = async () => {
+    const url = window.location.href
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url)
+      } else {
+        const input = document.createElement('textarea')
+        input.value = url
+        input.style.position = 'fixed'
+        input.style.opacity = '0'
+        document.body.appendChild(input)
+        input.select()
+        const copied = document.execCommand('copy')
+        input.remove()
+        if (!copied) throw new Error('Copy failed')
+      }
+      setShareStatus('copied')
+    } catch {
+      setShareStatus('failed')
+    }
+
+    window.setTimeout(() => setShareStatus('idle'), 2000)
   }
 
   const inChart = songList.filter((song) => song.position.current > 0)
@@ -288,6 +315,10 @@ export default function Home() {
               <div className={styles.resultsBar}>
                 <button type="button" className={styles.back} onClick={reset}>
                   <FeatherIcon icon="arrow-left" size={14} /> Back
+                </button>
+                <button type="button" className={styles.share} onClick={copyShareUrl} aria-live="polite">
+                  <FeatherIcon icon={shareStatus === 'copied' ? 'check' : 'share-2'} size={14} />
+                  {shareStatus === 'copied' ? 'Copied!' : shareStatus === 'failed' ? 'Copy failed' : 'Share'}
                 </button>
               </div>
               <h1 className={styles.resultsTitle}>Your {chartYear} results</h1>
