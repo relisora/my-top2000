@@ -1,12 +1,12 @@
-import { Alert, Box, Button, Flex, Heading, Input, Link, Table } from '@chakra-ui/react'
 import Head from 'next/head'
 import Image from 'next/image'
 import { useRouter } from 'next/router'
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react'
-import FeatherIcon from 'feather-icons-react';
+import FeatherIcon from 'feather-icons-react'
 
 import { CheckResult, Error as ApiError, Song } from 'npo'
 import { buildShareInputFromQuery, buildShareQuery, ShareQueryParams } from '../lib/top2000'
+import styles from '../styles/Home.module.scss'
 
 const CURRENT_YEAR = 2026
 const DEFAULT_COVER_URL = '/default.png'
@@ -18,6 +18,20 @@ function serializeShareQuery(query: ShareQueryParams): string {
   return params.toString()
 }
 
+function formatHistoryHref(historyUrl: string) {
+  return historyUrl.startsWith('http') ? historyUrl : `https://www.nporadio2.nl${historyUrl}`
+}
+
+function formatBroadcastTime(time: number) {
+  return new Date(time).toLocaleString('en-GB', {
+    timeZone: 'Europe/Amsterdam',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const src = coverUrl && failedUrl !== coverUrl ? coverUrl : DEFAULT_COVER_URL
@@ -27,16 +41,57 @@ function SongCover({ coverUrl, title }: { coverUrl: string | null; title: string
       src={src}
       width={44}
       height={44}
-      alt={title}
+      alt=""
+      title={title}
       unoptimized
       referrerPolicy="no-referrer"
-      style={{ objectFit: 'cover' }}
+      className={styles.cover}
       onError={() => {
         if (coverUrl && failedUrl !== coverUrl) {
           setFailedUrl(coverUrl)
         }
       }}
     />
+  )
+}
+
+function Movement({ position }: { position: Song['position'] }) {
+  const { current, previous } = position
+  if (!current) {
+    return <span className={styles.muted}>{previous ? `Was #${previous}` : 'Not listed'}</span>
+  }
+  if (previous === 0) return <span className={styles.new}>New</span>
+  if (current < previous) {
+    return <span className={styles.up} aria-label={`Up ${previous - current} places`}>▲ {previous - current}</span>
+  }
+  if (current > previous) {
+    return <span className={styles.down} aria-label={`Down ${current - previous} places`}>▼ {current - previous}</span>
+  }
+  return <span className={styles.muted}>Same</span>
+}
+
+function Track({ song }: { song: Song }) {
+  const inChart = song.position.current > 0
+  return (
+    <li className={inChart ? styles.track : `${styles.track} ${styles.trackOut}`}>
+      <span className={styles.rank}>{inChart ? song.position.current : '—'}</span>
+      <SongCover coverUrl={song.coverUrl} title={song.title} />
+      <span className={styles.songInfo}>
+        <span className={styles.songTitle}>{song.title}</span>
+        <span className={styles.songArtist}>{song.artist}</span>
+      </span>
+      <span className={styles.trackMeta}>
+        <Movement position={song.position} />
+        {song.broadcastTime && (
+          <time dateTime={new Date(song.broadcastTime).toISOString()}>{formatBroadcastTime(song.broadcastTime)}</time>
+        )}
+        {song.historyUrl && (
+          <a className={styles.history} href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer">
+            History<FeatherIcon icon="arrow-up-right" size={12} />
+          </a>
+        )}
+      </span>
+    </li>
   )
 }
 
@@ -184,102 +239,80 @@ export default function Home() {
     }
   }
 
-  const formatHistoryHref = (historyUrl: string) =>
-    historyUrl.startsWith('http') ? historyUrl : `https://www.nporadio2.nl${historyUrl}`
+  const inChart = songList.filter((song) => song.position.current > 0)
+  const notInChart = songList.filter((song) => !song.position.current)
+  const showResults = songList.length > 0 && !isLoading
+  const displayYear = showResults && chartYear ? chartYear : CURRENT_YEAR
 
   return (
-    <div>
+    <>
       <Head>
-        <title>My Top2000 — {CURRENT_YEAR}</title>
+        <title>{`My Top 2000 — ${displayYear}`}</title>
         <meta name="description" content={`Check if your songs made it to the ${CURRENT_YEAR} NPO Radio 2 Top 2000`} />
+        <meta name="theme-color" content="#f4ecdc" />
         <link rel="icon" href="/favicon.ico" />
       </Head>
 
-      <main>
-        <Flex minHeight="100vh" flexDirection="column">
-          <Flex alignItems="center" flexDirection="column" flex={1} wrap="wrap">
-            <Heading my={10} as="h1" size="3xl">My TOP2000 ({songList.length > 0 && !isLoading ? chartYear : CURRENT_YEAR})</Heading>
-            {(songList.length === 0 || isLoading) &&
-              <Flex as="form" onSubmit={checkSongs} alignItems="center" flexDirection="column" width="100%">
-                <Box mb={8} maxWidth="95%" textAlign="center">
-                  Enter your NPO Radio 2 Top 2000 sharing link in the box below. Once you click on Check, the app will automatically show you the position and broadcasting time of the songs you voted for!
-                </Box>
-                <Box mb={8} maxWidth="95%" textAlign="center">
-                  To see your song broadcasting time, history and ranking, rotate your phone to landscape mode.
-                </Box>
-                <Input
-                  width={750}
-                  maxWidth="95%"
-                  mb={6}
+      <div className={styles.page}>
+        <main className={styles.main}>
+          {!showResults ? (
+            <section>
+              <p className={styles.kicker}>Edition {CURRENT_YEAR} · Your yearly results</p>
+              <h1 className={styles.title}>My <em>Top</em><br />2000</h1>
+              <div className={styles.rule} />
+              <p className={styles.intro}>
+                You voted. Now the exciting part: which of your records made the list, at what position, and when will you hear them on the radio?
+              </p>
+              <form className={styles.form} onSubmit={checkSongs}>
+                <label htmlFor="share-url" className={styles.label}>Your NPO Radio 2 Top 2000 sharing link</label>
+                <input
+                  id="share-url"
+                  className={styles.input}
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
                   value={shareUrl}
                   onChange={changeShareUrl}
                   aria-invalid={Boolean(error)}
-                  borderColor={error ? 'red.500' : undefined}
+                  aria-describedby={error ? 'share-url-error' : undefined}
                   placeholder={`https://npo.nl/luister/stem/npo-radio-2-top-2000-${CURRENT_YEAR}/inzending/...`}
                 />
-                <Button type="submit" colorPalette="blue" disabled={shareUrlInvalid() || isLoading} loading={isLoading}>Check</Button>
-                {error && (
-                  <Alert.Root status="error" mt={6} maxWidth="95%" width={750} borderRadius="md">
-                    <Alert.Indicator />
-                    <Alert.Title>{error}</Alert.Title>
-                  </Alert.Root>
-                )}
-              </Flex>
-            }
-            {isLoading && <Box mt={4}>Checking your song list...</Box>}
-            {songList.length > 0 && <div>
-              <Box mb={2} onClick={reset} cursor="pointer"><Flex alignItems="center"><FeatherIcon icon="chevron-left" size={18} /> Back</Flex></Box>
-              <Table.ScrollArea>
-                <Table.Root size={{ lg: 'md', md: 'sm' }}>
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}></Table.ColumnHeader>
-                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Artist</Table.ColumnHeader>
-                      <Table.ColumnHeader display={{ base: 'table-cell', sm: 'none' }}>TOP</Table.ColumnHeader>
-                      <Table.ColumnHeader>Title</Table.ColumnHeader>
-                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Rank</Table.ColumnHeader>
-                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}>Broadcast</Table.ColumnHeader>
-                      <Table.ColumnHeader display={{ base: 'none', sm: 'table-cell' }}></Table.ColumnHeader>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {songList.map(song =>
-                      <Table.Row key={`${song.artist}-${song.title}`}>
-                        <Table.Cell p={1} display={{ base: 'none', sm: 'table-cell' }}><SongCover coverUrl={song.coverUrl} title={song.title} /></Table.Cell>
-                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.artist}</Table.Cell>
-                        <Table.Cell display={{ base: 'table-cell', sm: 'none' }}>{song.position.current ? <FeatherIcon icon="check" color="green" /> : <FeatherIcon icon="x" color="red" />}</Table.Cell>
-                        <Table.Cell>{song.title}</Table.Cell>
-                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>
-                          {!song.position.current && <FeatherIcon icon="x" color="red" />}
-                          {(!!song.position.current && song.position.previous === 0)
-                            && <Flex><FeatherIcon icon="plus" color="green" />{song.position.current}</Flex>}
-                          {(!!song.position.current && song.position.current < song.position.previous)
-                            && <Flex><FeatherIcon icon="chevron-up" color="green" />{song.position.current}</Flex>}
-                          {(!!song.position.current && song.position.current > song.position.previous && song.position.previous !== 0)
-                            && <Flex><FeatherIcon icon="chevron-down" color="orange" />{song.position.current}</Flex>}
-                          {(!!song.position.current && song.position.current === song.position.previous)
-                            && <Flex><FeatherIcon icon="minus" />{song.position.current}</Flex>}
-                        </Table.Cell>
-                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.broadcastTime &&
-                          new Date(song.broadcastTime).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam', month: 'short', day: 'numeric', hour: 'numeric', minute: "numeric" })}</Table.Cell>
-                        <Table.Cell display={{ base: 'none', sm: 'table-cell' }}>{song.historyUrl &&
-                          (song.position.current <= song.position.previous ?
-                            <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-up" /></a>
-                            : <a href={formatHistoryHref(song.historyUrl)} target="_blank" rel="noopener noreferrer"><FeatherIcon icon="trending-down" /></a>
-                          )}</Table.Cell>
-                      </Table.Row>
-                    )}
-                  </Table.Body>
-                </Table.Root>
-              </Table.ScrollArea>
-            </div>}
-          </Flex>
-          <Box p={2} pt={4}>
-            This site does not use any cookie 🍪. <br />
-            Made with ♥️ by <Link href="https://github.com/engelrolling" target="_blank" rel="noopener noreferrer" color="teal.500">Guillaume</Link>. Source available <Link href="https://github.com/engelrolling/my-top2000" target="_blank" rel="noopener noreferrer" color="teal.500">here</Link>.
-          </Box>
-        </Flex>
-      </main>
-    </div>
+                <button type="submit" className={styles.button} disabled={shareUrlInvalid() || isLoading} aria-busy={isLoading}>
+                  {isLoading ? 'Checking your list…' : 'Show my results'}
+                </button>
+                {error && <p id="share-url-error" role="alert" className={styles.error}>{error}</p>}
+              </form>
+            </section>
+          ) : (
+            <section>
+              <div className={styles.resultsBar}>
+                <button type="button" className={styles.back} onClick={reset}>
+                  <FeatherIcon icon="arrow-left" size={14} /> Back
+                </button>
+              </div>
+              <h1 className={styles.resultsTitle}>Your {chartYear} results</h1>
+              <div className={styles.rule} />
+              {inChart.length > 0 && (
+                <>
+                  <h2 className={styles.side}>Side A · In the list</h2>
+                  <ol className={styles.tracks}>{inChart.map((song) => <Track key={`${song.artist}-${song.title}`} song={song} />)}</ol>
+                </>
+              )}
+              {notInChart.length > 0 && (
+                <>
+                  <h2 className={styles.side}>Side B · Just missed</h2>
+                  <ul className={styles.tracks}>{notInChart.map((song) => <Track key={`${song.artist}-${song.title}`} song={song} />)}</ul>
+                </>
+              )}
+            </section>
+          )}
+        </main>
+        <footer className={styles.footer}>
+          No cookies here 🍪, just records. Made with ♥ by{' '}
+          <a href="https://github.com/engelrolling" target="_blank" rel="noopener noreferrer">Guillaume</a>.{' '}
+          <a href="https://github.com/engelrolling/my-top2000" target="_blank" rel="noopener noreferrer">Source code</a>.
+        </footer>
+      </div>
+    </>
   )
 }
