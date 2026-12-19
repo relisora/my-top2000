@@ -485,7 +485,7 @@ describe('transformChartPositions & matchAndSortSongs', () => {
   })
 })
 
-describe('/api/check chart fallback', () => {
+describe('/api/check chart data', () => {
   const song = {
     artist: 'Queen',
     title: 'Bohemian Rhapsody',
@@ -557,13 +557,15 @@ describe('/api/check chart fallback', () => {
     assert.equal(result.status, 200)
     assert.equal(result.body.year, 2022)
     assert.equal(result.body.songs[0].position.current, 1)
+    assert.equal(api.getChartRequests(), 0)
     assert.equal((await api.check('https://stem.nporadio2.nl/top2000-2023/share/abc')).status, 502)
+    assert.equal(api.getChartRequests(), 1)
     const missingDate = createApi({ songs: [song] })
     assert.equal((await missingDate.check('abc')).status, 502)
   })
 
-  it('prefers expired same-year cache over a snapshot on failed refresh and retries later', async () => {
-    const api = createApi({ chartDate: '2026-12-25', songs: [{ ...song, position: { current: 99, previous: 0 } }] })
+  it('uses expired same-year cache on failed refresh and retries later', async () => {
+    const api = createApi({ chartDate: '2025-12-25', songs: [song] })
     api.setChartResponse({
       ok: true,
       json: async () => ({
@@ -586,10 +588,10 @@ describe('/api/check chart fallback', () => {
     assert.equal(result.body.year, 2024)
   })
 
-  it('aborts stalled chart requests and uses matching fallback data', async () => {
+  it('aborts stalled chart requests and uses a stale cache when available', async () => {
     for (const stallBody of [false, true]) {
       const api = createApi({
-        chartDate: '2026-12-25',
+        chartDate: '2025-12-25',
         songs: [{ ...song, position: { current: 99, previous: 0 } }],
       })
       if (stallBody) {
@@ -611,7 +613,12 @@ describe('/api/check chart fallback', () => {
       const result = api.check('abc')
       await chartStarted
       api.expireTimeout()
-      assert.equal((await result).body.songs[0].position.current, stallBody ? 1 : 99)
+      const response = await result
+      if (stallBody) {
+        assert.equal(response.body.songs[0].position.current, 1)
+      } else {
+        assert.equal(response.status, 502)
+      }
       assert.equal(api.hasTimeout(), false)
     }
   })
