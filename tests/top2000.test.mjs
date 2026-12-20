@@ -543,8 +543,10 @@ describe('/api/check chart data', () => {
       hasTimeout: () => timeout !== null && timeout !== undefined,
       async check(shareUrl) {
         const res = {
+          headers: {},
+          setHeader(name, value) { this.headers[name] = value; return this },
           status(code) { this.code = code; return this },
-          json(body) { return { status: this.code, body: JSON.parse(JSON.stringify(body)) } },
+          json(body) { return { status: this.code, headers: this.headers, body: JSON.parse(JSON.stringify(body)) } },
         }
         return exports.default({ query: { share_url: shareUrl } }, res)
       },
@@ -555,10 +557,16 @@ describe('/api/check chart data', () => {
     const api = createApi({ chartDate: '2022-12-25 00:00:00', songs: [song] })
     const result = await api.check('https://stem.nporadio2.nl/top2000-2022/share/abc')
     assert.equal(result.status, 200)
+    assert.equal(
+      result.headers['Cache-Control'],
+      'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+    )
     assert.equal(result.body.year, 2022)
     assert.equal(result.body.songs[0].position.current, 1)
     assert.equal(api.getChartRequests(), 0)
-    assert.equal((await api.check('https://stem.nporadio2.nl/top2000-2023/share/abc')).status, 502)
+    const errorResult = await api.check('https://stem.nporadio2.nl/top2000-2023/share/abc')
+    assert.equal(errorResult.status, 502)
+    assert.equal(errorResult.headers['Cache-Control'], undefined)
     assert.equal(api.getChartRequests(), 1)
     const missingDate = createApi({ songs: [song] })
     assert.equal((await missingDate.check('abc')).status, 502)
